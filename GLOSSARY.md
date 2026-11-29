@@ -11,5 +11,8 @@ Writing a payload with its MySQL packet length and sequence ID, and reading a co
 **Replication progress (`BinLogCurrent`)**:
 Replication progress (`BinLogCurrent`) is shared live state rather than a snapshot. An event's position records its own header position, while its shared progress reference reflects updates from later events as well.
 
+**Replication stream initialization**:
+Setting up the authenticated replication session, registering the replica, requesting a binlog dump from the selected starting point, and updating shared replication progress as the corresponding exchanges succeed.
+
 **Row event decoding**:
 Tracking per-table schema mappings across table-map and rotation events, enforcing database/table filters and schema metadata lookup, and decoding row-change binary column payloads into `TableMapDTO` or row-change DTOs without altering `BinLogCurrent`.
