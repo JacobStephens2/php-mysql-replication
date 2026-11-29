@@ -129,11 +129,15 @@ class BinLogSocketConnectTest extends TestCase
             });
 
         $connection = new class($repository, $socket, new NullLogger(), $config) extends BinLogSocketConnect {
-            public array $reads = [];
+            public array $responseReads = [];
 
             public function getResponse(bool $checkResponse = true): string
             {
-                $this->reads[] = [$checkResponse, $this->getCheckSum(), $this->getBinLogCurrent()];
+                $this->responseReads[] = [
+                    'checkResponse' => $checkResponse,
+                    'checksumEnabled' => $this->getCheckSum(),
+                    'progress' => $this->getBinLogCurrent(),
+                ];
 
                 return parent::getResponse($checkResponse);
             }
@@ -146,15 +150,12 @@ class BinLogSocketConnectTest extends TestCase
         self::assertSame("\x14\x00\x00\x04" . hex2bin('e3957560abd3f8c7291446a2ccdfb1beab96c7f4'), $packets[2]);
         self::assertSame("\x37\x00\x00\x00\x03SET @master_binlog_checksum = @@global.binlog_checksum", $packets[3]);
         self::assertSame("\x29\x00\x00\x00\x03SET @master_heartbeat_period = 500000000", $packets[4]);
+        // Greeting and authentication switch, then the four initialization reads.
+        $responseReads = $connection->responseReads;
+        self::assertSame([false, true, true, true, true, true], array_column($responseReads, 'checkResponse'));
+        self::assertSame([false, false, true, true, true, true], array_column($responseReads, 'checksumEnabled'));
         $progress = $connection->getBinLogCurrent();
-        self::assertSame([
-            [false, false, $progress], // Greeting
-            [true, false, $progress], // Authentication switch
-            [true, true, $progress], // Checksum setup
-            [true, true, $progress], // Heartbeat setup
-            [true, true, $progress], // Registration
-            [true, true, $progress], // Binlog dump
-        ], $connection->reads);
+        self::assertSame(array_fill(0, 6, $progress), array_column($responseReads, 'progress'));
         self::assertTrue($connection->getCheckSum());
         self::assertSame("\x00binlog-event", $connection->getResponse());
     }
