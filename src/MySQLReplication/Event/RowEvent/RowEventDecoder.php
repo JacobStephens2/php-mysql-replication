@@ -230,10 +230,16 @@ readonly class RowEventDecoder
             $afterBinaryData = $binaryDataReader->read($columnsBinarySize);
             $values = [];
             while ($binaryDataReader->getReadBytes() < $bodyEndBytes) {
-                $values[] = [
+                $readBytesBeforeRow = $binaryDataReader->getReadBytes();
+                $row = [
                     'before' => $this->getColumnData($tableMap, $beforeBinaryData, $binaryDataReader),
                     'after' => $this->getColumnData($tableMap, $afterBinaryData, $binaryDataReader),
                 ];
+                if ($binaryDataReader->getReadBytes() <= $readBytesBeforeRow) {
+                    break;
+                }
+
+                $values[] = $row;
             }
 
             return $makeDto($tableMap, $values);
@@ -242,7 +248,13 @@ readonly class RowEventDecoder
         $colsBitmap = $binaryDataReader->read($columnsBinarySize);
         $values = [];
         while ($binaryDataReader->getReadBytes() < $bodyEndBytes) {
-            $values[] = $this->getColumnData($tableMap, $colsBitmap, $binaryDataReader);
+            $readBytesBeforeRow = $binaryDataReader->getReadBytes();
+            $row = $this->getColumnData($tableMap, $colsBitmap, $binaryDataReader);
+            if ($binaryDataReader->getReadBytes() <= $readBytesBeforeRow) {
+                break;
+            }
+
+            $values[] = $row;
         }
 
         return $makeDto($tableMap, $values);
