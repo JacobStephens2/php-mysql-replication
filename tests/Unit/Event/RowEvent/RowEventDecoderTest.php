@@ -305,6 +305,95 @@ class RowEventDecoderTest extends TestCase
         yield 'delete' => [ConstEventType::DELETE_ROWS_EVENT_V2, DeleteRowsDTO::class, false];
     }
 
+    #[DataProvider('noProgressRowTypes')]
+    public function testDecodeStopsParsingRowsWhenARowMakesNoProgress(
+        ConstEventType $type,
+        string $dtoClass,
+        bool $v2,
+        bool $isUpdate
+    ): void {
+        $repository = $this->createMock(RepositoryInterface::class);
+        $repository->method('getFields')
+            ->willReturn(new FieldDTOCollection([new FieldDTO('id', null, null, '', 'int', 'PRI')]));
+
+        $decoder = new RowEventDecoder($repository, new ArrayCache(10));
+        $tableMapBody = "\x07\x00\x00\x00\x00\x00\x00\x00\x03app\x00\x05items\x00\x01\x03\x00";
+        $decoder->decode(
+            $this->makeEventInfo(ConstEventType::TABLE_MAP_EVENT, strlen($tableMapBody), new BinLogCurrent()),
+            new BinaryDataReader($tableMapBody)
+        );
+
+        // Columns-present bitmap 0x00: no column is present, so parsing a row consumes
+        // no bytes (zero-length null bitmap and no column values). The trailing bytes
+        // keep the reader short of the body end, so without a no-progress stop the
+        // row loop repeats forever instead of ending.
+        $rowBody = "\x07\x00\x00\x00\x00\x00\x00\x00" . ($v2 ? "\x02\x00" : '') . "\x01"
+            . ($isUpdate ? "\x00\x00" : "\x00") . "\xff\xff";
+        $dto = $decoder->decode(
+            $this->makeEventInfo($type, strlen($rowBody), new BinLogCurrent()),
+            new BinaryDataReader($rowBody)
+        );
+
+        self::assertInstanceOf($dtoClass, $dto);
+        self::assertSame(0, $dto->changedRows);
+        self::assertSame([], $dto->values);
+    }
+
+    public static function noProgressRowTypes(): iterable
+    {
+        yield 'write v1' => [ConstEventType::WRITE_ROWS_EVENT_V1, WriteRowsDTO::class, false, false];
+        yield 'write v2' => [ConstEventType::WRITE_ROWS_EVENT_V2, WriteRowsDTO::class, true, false];
+        yield 'update v1' => [ConstEventType::UPDATE_ROWS_EVENT_V1, UpdateRowsDTO::class, false, true];
+        yield 'update v2' => [ConstEventType::UPDATE_ROWS_EVENT_V2, UpdateRowsDTO::class, true, true];
+        yield 'delete v1' => [ConstEventType::DELETE_ROWS_EVENT_V1, DeleteRowsDTO::class, false, false];
+        yield 'delete v2' => [ConstEventType::DELETE_ROWS_EVENT_V2, DeleteRowsDTO::class, true, false];
+    }
+
+    public function testUpdateRowsWithEmptyBeforeBitmapStillParseWhenAfterImageMakesProgress(): void
+    {
+        $repository = $this->createMock(RepositoryInterface::class);
+        $repository->method('getFields')
+            ->willReturn(new FieldDTOCollection([new FieldDTO('id', null, null, '', 'int', 'PRI')]));
+
+        $decoder = new RowEventDecoder($repository, new ArrayCache(10));
+        $tableMapBody = "\x07\x00\x00\x00\x00\x00\x00\x00\x03app\x00\x05items\x00\x01\x03\x00";
+        $decoder->decode(
+            $this->makeEventInfo(ConstEventType::TABLE_MAP_EVENT, strlen($tableMapBody), new BinLogCurrent()),
+            new BinaryDataReader($tableMapBody)
+        );
+
+        // Before bitmap 0x00 consumes nothing on its own, but each update row
+        // (before plus after image) still advances through the after image,
+        // so parsing must continue and read both rows.
+        $rowBody = "\x07\x00\x00\x00\x00\x00\x00\x00\x02\x00\x01\x00\x01"
+            . "\x00" . pack('V', 10) . "\x00" . pack('V', 20);
+        $dto = $decoder->decode(
+            $this->makeEventInfo(ConstEventType::UPDATE_ROWS_EVENT_V2, strlen($rowBody), new BinLogCurrent()),
+            new BinaryDataReader($rowBody)
+        );
+
+        self::assertInstanceOf(UpdateRowsDTO::class, $dto);
+        self::assertSame(2, $dto->changedRows);
+        self::assertSame([
+            [
+                'before' => [
+                    'id' => null,
+                ],
+                'after' => [
+                    'id' => 10,
+                ],
+            ],
+            [
+                'before' => [
+                    'id' => null,
+                ],
+                'after' => [
+                    'id' => 20,
+                ],
+            ],
+        ], $dto->values);
+    }
+
     public function testDroppedTrailingColumnSynthesizesDummyAndSkipsPayloadBytes(): void
     {
         $repository = $this->createMock(RepositoryInterface::class);
