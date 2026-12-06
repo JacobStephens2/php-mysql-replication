@@ -5,6 +5,9 @@
 **Binlog event decoding**:
 Interpreting an unframed binlog response, applying required replication-position and table-map updates plus configured filters, and producing at most one DTO for subscriber dispatch.
 
+**Column decoding**:
+Reading a column's wire metadata from a table map and using it with schema information to decode that column's value in a row event.
+
 **MySQL packet framing**:
 Writing a payload with its MySQL packet length and sequence ID, and reading a complete response by assembling continuation packets and applying the requested status check.
 
