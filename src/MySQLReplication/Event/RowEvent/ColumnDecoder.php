@@ -17,8 +17,11 @@ use MySQLReplication\Repository\FieldDTO;
  */
 final class ColumnDecoder
 {
-    public static function decodeMetadata(int $columnType, FieldDTO $fieldDTO, BinaryDataReader $binaryDataReader): ColumnDTO
-    {
+    public static function decodeMetadata(
+        int $columnType,
+        FieldDTO $fieldDTO,
+        BinaryDataReader $binaryDataReader
+    ): ColumnDTO {
         $maxLength = 0;
         $size = 0;
         $fsp = 0;
@@ -30,15 +33,13 @@ final class ColumnDecoder
 
         if ($columnType === ConstFieldType::VARCHAR) {
             $maxLength = $binaryDataReader->readUInt16();
-        } elseif ($columnType === ConstFieldType::DOUBLE) {
+        } elseif ($columnType === ConstFieldType::DOUBLE || $columnType === ConstFieldType::FLOAT) {
             $size = $binaryDataReader->readUInt8();
-        } elseif ($columnType === ConstFieldType::FLOAT) {
-            $size = $binaryDataReader->readUInt8();
-        } elseif ($columnType === ConstFieldType::TIMESTAMP2) {
-            $fsp = $binaryDataReader->readUInt8();
-        } elseif ($columnType === ConstFieldType::DATETIME2) {
-            $fsp = $binaryDataReader->readUInt8();
-        } elseif ($columnType === ConstFieldType::TIME2) {
+        } elseif (
+            $columnType === ConstFieldType::TIMESTAMP2
+            || $columnType === ConstFieldType::DATETIME2
+            || $columnType === ConstFieldType::TIME2
+        ) {
             $fsp = $binaryDataReader->readUInt8();
         } elseif ($columnType === ConstFieldType::VAR_STRING || $columnType === ConstFieldType::STRING) {
             $metadata = ($binaryDataReader->readUInt8() << 8) + $binaryDataReader->readUInt8();
@@ -49,11 +50,12 @@ final class ColumnDecoder
             } else {
                 $maxLength = ((($metadata >> 4) & 0x300) ^ 0x300) + ($metadata & 0x00ff);
             }
-        } elseif ($columnType === ConstFieldType::BLOB || $columnType === ConstFieldType::IGNORE) {
-            $lengthSize = $binaryDataReader->readUInt8();
-        } elseif ($columnType === ConstFieldType::GEOMETRY) {
-            $lengthSize = $binaryDataReader->readUInt8();
-        } elseif ($columnType === ConstFieldType::JSON) {
+        } elseif (
+            $columnType === ConstFieldType::BLOB
+            || $columnType === ConstFieldType::IGNORE
+            || $columnType === ConstFieldType::GEOMETRY
+            || $columnType === ConstFieldType::JSON
+        ) {
             $lengthSize = $binaryDataReader->readUInt8();
         } elseif ($columnType === ConstFieldType::NEWDECIMAL) {
             $precision = $binaryDataReader->readUInt8();
@@ -102,9 +104,7 @@ final class ColumnDecoder
             ConstFieldType::FLOAT => round($binaryDataReader->readFloat(), 4),
             ConstFieldType::DOUBLE => $binaryDataReader->readDouble(),
             ConstFieldType::VARCHAR,
-            ConstFieldType::STRING => $binaryDataReader->readLengthString(
-                $columnDTO->maxLength > 255 ? 2 : 1
-            ),
+            ConstFieldType::STRING => $binaryDataReader->readLengthString($columnDTO->maxLength > 255 ? 2 : 1),
             ConstFieldType::NEWDECIMAL => self::getDecimal($columnDTO, $binaryDataReader),
             ConstFieldType::BLOB,
             ConstFieldType::GEOMETRY => $binaryDataReader->readLengthString($columnDTO->lengthSize),
@@ -220,14 +220,14 @@ final class ColumnDecoder
         $hour = $binaryDataReader->getBinarySlice($data, 23, 5, 40);
         $minute = $binaryDataReader->getBinarySlice($data, 28, 6, 40);
         $second = $binaryDataReader->getBinarySlice($data, 34, 6, 40);
-        $fsp = self::getFSP($columnDTO, $binaryDataReader);
+        $fractionalMicroseconds = self::readFractionalMicroseconds($columnDTO, $binaryDataReader);
 
         $formattedDate = self::dateFormatter(
             $year . '-' . $month . '-' . $day . ' ' . $hour . ':' . $minute . ':' . $second
         );
         if ($formattedDate !== null) {
-            if ((int)$fsp > 0) {
-                return vsprintf('%s.%06u', [$formattedDate, $fsp]);
+            if ((int)$fractionalMicroseconds > 0) {
+                return vsprintf('%s.%06u', [$formattedDate, $fractionalMicroseconds]);
             }
 
             return $formattedDate;
@@ -258,7 +258,7 @@ final class ColumnDecoder
     /**
      * @link https://dev.mysql.com/doc/internals/en/date-and-time-data-type-representation.html
      */
-    private static function getFSP(ColumnDTO $columnDTO, BinaryDataReader $binaryDataReader): string
+    private static function readFractionalMicroseconds(ColumnDTO $columnDTO, BinaryDataReader $binaryDataReader): string
     {
         $read = 0;
         $time = '';
@@ -311,15 +311,15 @@ final class ColumnDecoder
 
         return (new DateTime())
             ->setTime($hour, $minute, $second)
-            ->format('H:i:s') . self::getFSP($columnDTO, $binaryDataReader);
+            ->format('H:i:s') . self::readFractionalMicroseconds($columnDTO, $binaryDataReader);
     }
 
     private static function getTimestamp2(ColumnDTO $columnDTO, BinaryDataReader $binaryDataReader): string
     {
         $datetime = date('Y-m-d H:i:s', $binaryDataReader->readInt32Be());
-        $fsp = self::getFSP($columnDTO, $binaryDataReader);
-        if ($fsp !== '') {
-            $datetime .= '.' . $fsp;
+        $fractionalMicroseconds = self::readFractionalMicroseconds($columnDTO, $binaryDataReader);
+        if ($fractionalMicroseconds !== '') {
+            $datetime .= '.' . $fractionalMicroseconds;
         }
 
         return $datetime;
