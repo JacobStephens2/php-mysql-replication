@@ -50,7 +50,7 @@ class JsonBinaryDecoderFormatter
 
     public function formatName(string $name): void
     {
-        $this->jsonString .= '"' . $name . '":';
+        $this->jsonString .= '"' . self::escapeJsonString($name) . '":';
     }
 
     public function formatValueNull(): void
@@ -72,7 +72,7 @@ class JsonBinaryDecoderFormatter
     {
         return str_replace(
             ['\\', '/', '"', "\n", "\r", "\t", "\x08", "\x0c"],
-            ['\\\\', '\\/', '\\"', '\\n', '\\r', '\\t', '\\f', '\\b'],
+            ['\\\\', '\\/', '\\"', '\\n', '\\r', '\\t', '\\b', '\\f'],
             (string)$value
         );
     }
