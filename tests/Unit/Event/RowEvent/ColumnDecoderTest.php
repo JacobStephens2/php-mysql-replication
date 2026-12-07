@@ -21,6 +21,43 @@ class ColumnDecoderTest extends TestCase
         $jsonBinary = hex2bin('0001001c000b0008000c1400222f5c0a0d09080c08222f5c0a0d09080c');
         self::assertIsString($jsonBinary);
 
+        $decoded = $this->decodeJsonColumn($jsonBinary);
+
+        self::assertSame('{"\\"\\/\\\\\\n\\r\\t\\b\\f":"\\"\\/\\\\\\n\\r\\t\\b\\f"}', $decoded);
+    }
+
+    public function testFormFeedObjectKeyIsNotReserializedAsBackspace(): void
+    {
+        // Small object, one key, inline literal true. The key is a single form feed (U+000C).
+        $jsonBinary = hex2bin('0001000d000b0001000401000c');
+        self::assertIsString($jsonBinary);
+
+        $decoded = $this->decodeJsonColumn($jsonBinary);
+        self::assertIsString($decoded);
+
+        $parsed = json_decode($decoded);
+        $observedBackspace = is_object($parsed)
+            && array_key_exists("\x08", get_object_vars($parsed));
+        self::assertFalse($observedBackspace);
+    }
+
+    public function testBackspaceObjectKeyIsNotReserializedAsFormFeed(): void
+    {
+        // Same document shape. The key is a single backspace (U+0008).
+        $jsonBinary = hex2bin('0001000d000b00010004010008');
+        self::assertIsString($jsonBinary);
+
+        $decoded = $this->decodeJsonColumn($jsonBinary);
+        self::assertIsString($decoded);
+
+        $parsed = json_decode($decoded);
+        $observedFormFeed = is_object($parsed)
+            && array_key_exists("\x0c", get_object_vars($parsed));
+        self::assertFalse($observedFormFeed);
+    }
+
+    private function decodeJsonColumn(string $jsonBinary): mixed
+    {
         $column = new ColumnDTO(
             new FieldDTO('js', null, null, '', 'json', ''),
             ConstFieldType::JSON,
@@ -34,11 +71,9 @@ class ColumnDecoderTest extends TestCase
             0
         );
 
-        $decoded = ColumnDecoder::decodeValue(
+        return ColumnDecoder::decodeValue(
             $column,
             new BinaryDataReader(pack('V', strlen($jsonBinary)) . $jsonBinary)
         );
-
-        self::assertSame('{"\\"\\/\\\\\\n\\r\\t\\f\\b":"\\"\\/\\\\\\n\\r\\t\\f\\b"}', $decoded);
     }
 }
