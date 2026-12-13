@@ -2,6 +2,10 @@
 
 ## Language
 
+**Binary JSON decoding**
+
+Translating one MySQL binary JSON payload to the JSON text returned for a JSON column.
+
 **Binlog event decoding**:
 Interpreting an unframed binlog response, applying required replication-position and table-map updates plus configured filters, and producing at most one DTO for subscriber dispatch.
 
