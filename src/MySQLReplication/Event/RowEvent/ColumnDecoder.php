@@ -9,7 +9,7 @@ use Exception;
 use MySQLReplication\BinaryDataReader\BinaryDataReader;
 use MySQLReplication\Definitions\ConstFieldType;
 use MySQLReplication\Exception\MySQLReplicationException;
-use MySQLReplication\JsonBinaryDecoder\JsonBinaryDecoderService;
+use MySQLReplication\JsonBinaryDecoder\BinaryJsonDecoder;
 use MySQLReplication\Repository\FieldDTO;
 
 /**
@@ -119,9 +119,9 @@ final class ColumnDecoder
             ConstFieldType::ENUM => self::getEnum($columnDTO, $binaryDataReader),
             ConstFieldType::SET => self::getSet($columnDTO, $binaryDataReader),
             ConstFieldType::BIT => self::getBit($columnDTO, $binaryDataReader),
-            ConstFieldType::JSON => JsonBinaryDecoderService::makeJsonBinaryDecoder(
+            ConstFieldType::JSON => BinaryJsonDecoder::decode(
                 $binaryDataReader->readLengthString($columnDTO->lengthSize)
-            )->parseToString(),
+            ),
             default => throw new MySQLReplicationException('Unknown row type: ' . $columnDTO->type),
         };
     }

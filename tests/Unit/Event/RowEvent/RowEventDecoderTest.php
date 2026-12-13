@@ -712,8 +712,8 @@ class RowEventDecoderTest extends TestCase
             new FieldDTO('st', null, null, '', "set('a','ba','c')", ''),
             new FieldDTO('b6', null, null, '', 'bit(6)', ''),
             new FieldDTO('b12', null, null, '', 'bit(12)', ''),
-            new FieldDTO('b64', null, null, '', 'bit(64)', ''),
             new FieldDTO('js', null, null, '', 'json', ''),
+            new FieldDTO('b64', null, null, '', 'bit(64)', ''),
         ]);
 
         $columnTypes = chr(ConstFieldType::VARCHAR)
@@ -726,8 +726,8 @@ class RowEventDecoderTest extends TestCase
             . chr(ConstFieldType::STRING)
             . chr(ConstFieldType::BIT)
             . chr(ConstFieldType::BIT)
-            . chr(ConstFieldType::BIT)
-            . chr(ConstFieldType::JSON);
+            . chr(ConstFieldType::JSON)
+            . chr(ConstFieldType::BIT);
 
         $metadata = pack('v', 242)
             . pack('v', 1024)
@@ -739,8 +739,8 @@ class RowEventDecoderTest extends TestCase
             . chr(ConstFieldType::SET) . "\x01"
             . "\x06\x00"
             . "\x04\x01"
-            . "\x00\x08"
-            . "\x04";
+            . "\x04"
+            . "\x00\x08";
 
         $longVarchar = str_repeat('-', 300);
         $wkb = hex2bin('000000000101000000000000000000f03f000000000000f03f');
@@ -760,8 +760,8 @@ class RowEventDecoderTest extends TestCase
             . "\x05"
             . "\x22"
             . "\x08\xad"
-            . $bit64
-            . pack('V', strlen($jsonBinary)) . $jsonBinary;
+            . pack('V', strlen($jsonBinary)) . $jsonBinary
+            . $bit64;
 
         $dto = $this->decodeSingleRow($fields, $columnTypes, $metadata, "\xff\x0f\x00\x00", $rowPayload);
         $row = $dto->values[0];
@@ -776,8 +776,8 @@ class RowEventDecoderTest extends TestCase
         self::assertSame(['a', 'c'], $row['st']);
         self::assertSame('100010', $row['b6']);
         self::assertSame('100010101101', $row['b12']);
-        self::assertSame('1101011010110100100111100011010100010100101110111011101011011010', $row['b64']);
         self::assertSame('{"a":2}', $row['js']);
+        self::assertSame('1101011010110100100111100011010100010100101110111011101011011010', $row['b64']);
     }
 
     public function testDecodeThrowsOnUnknownFieldType(): void
