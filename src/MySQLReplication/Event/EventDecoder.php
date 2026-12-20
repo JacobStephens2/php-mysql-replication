@@ -13,6 +13,7 @@ use MySQLReplication\Event\DTO\EventDTO;
 use MySQLReplication\Event\DTO\FormatDescriptionEventDTO;
 use MySQLReplication\Event\DTO\HeartbeatDTO;
 use MySQLReplication\Event\DTO\QueryDTO;
+use MySQLReplication\Event\DTO\RotateDTO;
 use MySQLReplication\Event\RowEvent\RowEventDecoder;
 
 readonly class EventDecoder
@@ -39,86 +40,60 @@ readonly class EventDecoder
             return null;
         }
 
-        $eventDTO = $this->makeEvent($binaryDataReader);
-        if ($eventDTO === null || $this->ignoreEvent($eventDTO->getEventInfo()->type)) {
+        $eventInfo = $this->createEventInfo($binaryDataReader);
+        $eventDTO = match ($eventInfo->type) {
+            ConstEventType::TABLE_MAP_EVENT->value => $this->rowEventDecoder->decode($eventInfo, $binaryDataReader),
+            ConstEventType::ROTATE_EVENT->value => $this->decodeRotate($eventInfo, $binaryDataReader),
+            ConstEventType::GTID_LOG_EVENT->value => (new GtidEvent(
+                $eventInfo,
+                $binaryDataReader,
+                $this->binLogServerInfo
+            ))->makeGTIDLogDTO(),
+            ConstEventType::HEARTBEAT_LOG_EVENT->value => new HeartbeatDTO($eventInfo),
+            ConstEventType::MARIA_GTID_EVENT->value => (new MariaDbGtidEvent(
+                $eventInfo,
+                $binaryDataReader,
+                $this->binLogServerInfo
+            ))->makeMariaDbGTIDLogDTO(),
+            default => $this->decodeOrdinaryEvent($eventInfo, $binaryDataReader),
+        };
+
+        if ($eventDTO === null || !$this->config->checkEvent($eventDTO->getEventInfo()->type)) {
             return null;
         }
 
         return $eventDTO;
     }
 
-    private function makeEvent(BinaryDataReader $binaryDataReader): ?EventDTO
+    private function decodeOrdinaryEvent(EventInfo $eventInfo, BinaryDataReader $binaryDataReader): ?EventDTO
     {
-        // decode all events data
-        $eventInfo = $this->createEventInfo($binaryDataReader);
-
-        // we always need these events to clean table maps and for BinLogCurrent class to keep track of binlog position
-        // always parse table map event but propagate when needed (we need this for creating table cache)
-        if ($eventInfo->type === ConstEventType::TABLE_MAP_EVENT->value) {
-            return $this->rowEventDecoder->decode($eventInfo, $binaryDataReader);
-        }
-
-        if ($eventInfo->type === ConstEventType::ROTATE_EVENT->value) {
-            $this->rowEventDecoder->clearTableMaps();
-            return (new RotateEvent($eventInfo, $binaryDataReader, $this->binLogServerInfo))->makeRotateEventDTO();
-        }
-
-        if ($eventInfo->type === ConstEventType::GTID_LOG_EVENT->value) {
-            return (new GtidEvent($eventInfo, $binaryDataReader, $this->binLogServerInfo))->makeGTIDLogDTO();
-        }
-
-        if ($eventInfo->type === ConstEventType::HEARTBEAT_LOG_EVENT->value) {
-            return new HeartbeatDTO($eventInfo);
-        }
-
-        if ($eventInfo->type === ConstEventType::MARIA_GTID_EVENT->value) {
-            return (new MariaDbGtidEvent(
-                $eventInfo,
-                $binaryDataReader,
-                $this->binLogServerInfo
-            ))->makeMariaDbGTIDLogDTO();
-        }
-
-        // check for ignore and permitted events
-        if ($this->ignoreEvent($eventInfo->type)) {
+        if (!$this->config->checkEvent($eventInfo->type)) {
             return null;
         }
 
-        if (in_array(
-            $eventInfo->type,
-            [
-                ConstEventType::WRITE_ROWS_EVENT_V1->value,
-                ConstEventType::WRITE_ROWS_EVENT_V2->value,
-                ConstEventType::UPDATE_ROWS_EVENT_V1->value,
-                ConstEventType::UPDATE_ROWS_EVENT_V2->value,
-                ConstEventType::DELETE_ROWS_EVENT_V1->value,
-                ConstEventType::DELETE_ROWS_EVENT_V2->value,
-            ],
-            true
-        )) {
-            return $this->rowEventDecoder->decode($eventInfo, $binaryDataReader);
-        }
-
-        if ($eventInfo->type === ConstEventType::XID_EVENT->value) {
-            return (new XidEvent($eventInfo, $binaryDataReader, $this->binLogServerInfo))->makeXidDTO();
-        }
-
-        if ($eventInfo->type === ConstEventType::QUERY_EVENT->value) {
-            return $this->filterDummyMariaDbEvents(
+        return match ($eventInfo->type) {
+            ConstEventType::XID_EVENT->value => (new XidEvent(
+                $eventInfo,
+                $binaryDataReader,
+                $this->binLogServerInfo
+            ))->makeXidDTO(),
+            ConstEventType::QUERY_EVENT->value => $this->filterDummyMariaDbEvents(
                 (new QueryEvent($eventInfo, $binaryDataReader, $this->binLogServerInfo))->makeQueryDTO()
-            );
-        }
+            ),
+            ConstEventType::ROWS_QUERY_LOG_EVENT->value => (new RowsQueryEvent(
+                $eventInfo,
+                $binaryDataReader,
+                $this->binLogServerInfo
+            ))->makeRowsQueryDTO(),
+            ConstEventType::FORMAT_DESCRIPTION_EVENT->value => new FormatDescriptionEventDTO($eventInfo),
+            default => $this->rowEventDecoder->decodeRowChangeIfSupported($eventInfo, $binaryDataReader),
+        };
+    }
 
-        // The Rows Query Log Event will be triggered with enabled MySQL Config `binlog_rows_query_log_events`
-        if ($eventInfo->type === ConstEventType::ROWS_QUERY_LOG_EVENT->value) {
-            return (new RowsQueryEvent($eventInfo, $binaryDataReader, $this->binLogServerInfo))->makeRowsQueryDTO();
-        }
-
-        if ($eventInfo->type === ConstEventType::FORMAT_DESCRIPTION_EVENT->value) {
-            return new FormatDescriptionEventDTO($eventInfo);
-        }
-
-        return null;
+    private function decodeRotate(EventInfo $eventInfo, BinaryDataReader $binaryDataReader): RotateDTO
+    {
+        $this->rowEventDecoder->clearTableMaps();
+        return (new RotateEvent($eventInfo, $binaryDataReader, $this->binLogServerInfo))->makeRotateEventDTO();
     }
 
     /**
@@ -145,10 +120,5 @@ readonly class EventDecoder
         }
 
         return $queryDTO;
-    }
-
-    private function ignoreEvent(int $type): bool
-    {
-        return !$this->config->checkEvent($type);
     }
 }

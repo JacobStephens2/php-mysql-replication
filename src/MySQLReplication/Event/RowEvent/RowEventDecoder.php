@@ -26,6 +26,15 @@ use Psr\SimpleCache\CacheInterface;
 
 readonly class RowEventDecoder
 {
+    private const ROW_CHANGE_FORMATS = [
+        ConstEventType::WRITE_ROWS_EVENT_V1->value => ['dtoClass' => WriteRowsDTO::class, 'isV2' => false],
+        ConstEventType::WRITE_ROWS_EVENT_V2->value => ['dtoClass' => WriteRowsDTO::class, 'isV2' => true],
+        ConstEventType::UPDATE_ROWS_EVENT_V1->value => ['dtoClass' => UpdateRowsDTO::class, 'isV2' => false],
+        ConstEventType::UPDATE_ROWS_EVENT_V2->value => ['dtoClass' => UpdateRowsDTO::class, 'isV2' => true],
+        ConstEventType::DELETE_ROWS_EVENT_V1->value => ['dtoClass' => DeleteRowsDTO::class, 'isV2' => false],
+        ConstEventType::DELETE_ROWS_EVENT_V2->value => ['dtoClass' => DeleteRowsDTO::class, 'isV2' => true],
+    ];
+
     private const BIT_COUNT_IN_BYTE = [
         0, 1, 1, 2, 1, 2, 2, 3, 1, 2, 2, 3, 2, 3, 3, 4,
         1, 2, 2, 3, 2, 3, 3, 4, 2, 3, 3, 4, 3, 4, 4, 5,
@@ -62,52 +71,30 @@ readonly class RowEventDecoder
     {
         $bodyEndBytes = $binaryDataReader->getReadBytes() + $eventInfo->getSizeNoHeader();
 
-        return match ($eventInfo->type) {
-            ConstEventType::TABLE_MAP_EVENT->value => $this->decodeTableMap($eventInfo, $binaryDataReader),
-            ConstEventType::WRITE_ROWS_EVENT_V1->value,
-            ConstEventType::WRITE_ROWS_EVENT_V2->value => $this->decodeRowChange(
-                $eventInfo,
-                $binaryDataReader,
-                $bodyEndBytes,
-                false,
-                $eventInfo->type === ConstEventType::WRITE_ROWS_EVENT_V2->value,
-                static fn (TableMap $tableMap, array $values): WriteRowsDTO => new WriteRowsDTO(
-                    $eventInfo,
-                    $tableMap,
-                    count($values),
-                    $values
-                )
-            ),
-            ConstEventType::DELETE_ROWS_EVENT_V1->value,
-            ConstEventType::DELETE_ROWS_EVENT_V2->value => $this->decodeRowChange(
-                $eventInfo,
-                $binaryDataReader,
-                $bodyEndBytes,
-                false,
-                $eventInfo->type === ConstEventType::DELETE_ROWS_EVENT_V2->value,
-                static fn (TableMap $tableMap, array $values): DeleteRowsDTO => new DeleteRowsDTO(
-                    $eventInfo,
-                    $tableMap,
-                    count($values),
-                    $values
-                )
-            ),
-            ConstEventType::UPDATE_ROWS_EVENT_V1->value,
-            ConstEventType::UPDATE_ROWS_EVENT_V2->value => $this->decodeRowChange(
-                $eventInfo,
-                $binaryDataReader,
-                $bodyEndBytes,
-                true,
-                $eventInfo->type === ConstEventType::UPDATE_ROWS_EVENT_V2->value,
-                static fn (TableMap $tableMap, array $values): UpdateRowsDTO => new UpdateRowsDTO(
-                    $eventInfo,
-                    $tableMap,
-                    count($values),
-                    $values
-                )
-            ),
-            default => throw new MySQLReplicationException('Unsupported row event type: ' . $eventInfo->type),
-        };
+        if ($eventInfo->type === ConstEventType::TABLE_MAP_EVENT->value) {
+            return $this->decodeTableMap($eventInfo, $binaryDataReader);
+        }
+
+        $format = self::ROW_CHANGE_FORMATS[$eventInfo->type]
+            ?? throw new MySQLReplicationException('Unsupported row event type: ' . $eventInfo->type);
+
+        return $this->decodeRowChange(
+            $eventInfo,
+            $binaryDataReader,
+            $bodyEndBytes,
+            $format['dtoClass'],
+            $format['isV2']
+        );
+    }
+
+    /** @internal */
+    public function decodeRowChangeIfSupported(
+        EventInfo $eventInfo,
+        BinaryDataReader $binaryDataReader
+    ): TableMapDTO|RowsDTO|null {
+        return isset(self::ROW_CHANGE_FORMATS[$eventInfo->type])
+            ? $this->decode($eventInfo, $binaryDataReader)
+            : null;
     }
 
     public function clearTableMaps(): void
@@ -200,17 +187,14 @@ readonly class RowEventDecoder
     }
 
     /**
-     * @template T of RowsDTO
-     * @param callable(TableMap, array): T $makeDto
-     * @return T|null
+     * @param class-string<RowsDTO> $dtoClass
      */
     private function decodeRowChange(
         EventInfo $eventInfo,
         BinaryDataReader $binaryDataReader,
         int $bodyEndBytes,
-        bool $isUpdate,
-        bool $isV2,
-        callable $makeDto
+        string $dtoClass,
+        bool $isV2
     ): ?RowsDTO {
         $tableMap = $this->findTableMap($binaryDataReader, $isV2);
         if ($tableMap === null) {
@@ -218,31 +202,32 @@ readonly class RowEventDecoder
         }
 
         if ($tableMap->columnDTOCollection->isEmpty()) {
-            return $makeDto($tableMap, []);
+            return new $dtoClass($eventInfo, $tableMap, 0, []);
         }
 
         $columnsBinarySize = $this->getColumnsBinarySize($tableMap->columnsAmount);
-        if ($isUpdate) {
+        if ($dtoClass === UpdateRowsDTO::class) {
             $beforeBinaryData = $binaryDataReader->read($columnsBinarySize);
             $afterBinaryData = $binaryDataReader->read($columnsBinarySize);
 
-            return $makeDto($tableMap, $this->decodeRows(
+            $values = $this->decodeRows(
                 $binaryDataReader,
                 $bodyEndBytes,
                 fn (): array => [
                     'before' => $this->getColumnData($tableMap, $beforeBinaryData, $binaryDataReader),
                     'after' => $this->getColumnData($tableMap, $afterBinaryData, $binaryDataReader),
                 ]
-            ));
+            );
+        } else {
+            $colsBitmap = $binaryDataReader->read($columnsBinarySize);
+            $values = $this->decodeRows(
+                $binaryDataReader,
+                $bodyEndBytes,
+                fn (): array => $this->getColumnData($tableMap, $colsBitmap, $binaryDataReader)
+            );
         }
 
-        $colsBitmap = $binaryDataReader->read($columnsBinarySize);
-
-        return $makeDto($tableMap, $this->decodeRows(
-            $binaryDataReader,
-            $bodyEndBytes,
-            fn (): array => $this->getColumnData($tableMap, $colsBitmap, $binaryDataReader)
-        ));
+        return new $dtoClass($eventInfo, $tableMap, count($values), $values);
     }
 
     /**
