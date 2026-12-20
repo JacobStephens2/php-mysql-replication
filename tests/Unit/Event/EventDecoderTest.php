@@ -181,7 +181,7 @@ class EventDecoderTest extends TestCase
         )));
         self::assertSame('120', $this->current->getBinLogPosition());
 
-        $body = "\x07\x00\x00\x00\x00\x00\x00\x00\x01\x01\x00" . pack('V', 42);
+        $body = self::writeRowV1Body(42);
         $row = $decoder->decode(EventPacket::response(ConstEventType::WRITE_ROWS_EVENT_V1->value, $body, 160));
         self::assertInstanceOf(WriteRowsDTO::class, $row);
         self::assertSame($tableMap->tableMap, $row->tableMap);
@@ -200,7 +200,7 @@ class EventDecoderTest extends TestCase
                 ['app', 'replacement', new FieldDTOCollection([new FieldDTO('new_id', null, null, '', 'int', '')])],
             ]);
         $decoder = $this->decoder($config, repository: $repository);
-        $row = "\x07\x00\x00\x00\x00\x00\x00\x00\x01\x01\x00" . pack('V', 42);
+        $row = self::writeRowV1Body(42);
 
         self::assertNull(
             $decoder->decode(EventPacket::response(ConstEventType::TABLE_MAP_EVENT->value, EventPacket::tableMap()))
@@ -462,6 +462,12 @@ class EventDecoderTest extends TestCase
         yield 'short with checksum' => ['SELECT 1', true];
         yield 'long without checksum' => [str_repeat('SELECT 1; ', 30), false];
         yield 'long with checksum' => [str_repeat('SELECT 1; ', 30), true];
+    }
+
+    private static function writeRowV1Body(int $id): string
+    {
+        // Table ID 7, flags, one present column, and a null bitmap with no nulls.
+        return "\x07\x00\x00\x00\x00\x00\x00\x00\x01\x01\x00" . pack('V', $id);
     }
 
     private function decoder(

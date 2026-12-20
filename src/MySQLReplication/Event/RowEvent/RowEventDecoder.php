@@ -27,12 +27,30 @@ use Psr\SimpleCache\CacheInterface;
 readonly class RowEventDecoder
 {
     private const ROW_CHANGE_FORMATS = [
-        ConstEventType::WRITE_ROWS_EVENT_V1->value => ['dtoClass' => WriteRowsDTO::class, 'isV2' => false],
-        ConstEventType::WRITE_ROWS_EVENT_V2->value => ['dtoClass' => WriteRowsDTO::class, 'isV2' => true],
-        ConstEventType::UPDATE_ROWS_EVENT_V1->value => ['dtoClass' => UpdateRowsDTO::class, 'isV2' => false],
-        ConstEventType::UPDATE_ROWS_EVENT_V2->value => ['dtoClass' => UpdateRowsDTO::class, 'isV2' => true],
-        ConstEventType::DELETE_ROWS_EVENT_V1->value => ['dtoClass' => DeleteRowsDTO::class, 'isV2' => false],
-        ConstEventType::DELETE_ROWS_EVENT_V2->value => ['dtoClass' => DeleteRowsDTO::class, 'isV2' => true],
+        ConstEventType::WRITE_ROWS_EVENT_V1->value => [
+            'dtoClass' => WriteRowsDTO::class,
+            'isV2' => false,
+        ],
+        ConstEventType::WRITE_ROWS_EVENT_V2->value => [
+            'dtoClass' => WriteRowsDTO::class,
+            'isV2' => true,
+        ],
+        ConstEventType::UPDATE_ROWS_EVENT_V1->value => [
+            'dtoClass' => UpdateRowsDTO::class,
+            'isV2' => false,
+        ],
+        ConstEventType::UPDATE_ROWS_EVENT_V2->value => [
+            'dtoClass' => UpdateRowsDTO::class,
+            'isV2' => true,
+        ],
+        ConstEventType::DELETE_ROWS_EVENT_V1->value => [
+            'dtoClass' => DeleteRowsDTO::class,
+            'isV2' => false,
+        ],
+        ConstEventType::DELETE_ROWS_EVENT_V2->value => [
+            'dtoClass' => DeleteRowsDTO::class,
+            'isV2' => true,
+        ],
     ];
 
     private const BIT_COUNT_IN_BYTE = [
