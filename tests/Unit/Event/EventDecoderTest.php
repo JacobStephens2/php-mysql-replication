@@ -18,11 +18,15 @@ use MySQLReplication\Event\DTO\MariaDbGtidLogDTO;
 use MySQLReplication\Event\DTO\QueryDTO;
 use MySQLReplication\Event\DTO\RotateDTO;
 use MySQLReplication\Event\DTO\RowsQueryDTO;
+use MySQLReplication\Event\DTO\TableMapDTO;
 use MySQLReplication\Event\DTO\UpdateRowsDTO;
 use MySQLReplication\Event\DTO\WriteRowsDTO;
 use MySQLReplication\Event\DTO\XidDTO;
 use MySQLReplication\Event\EventDecoder;
+use MySQLReplication\Event\EventInfo;
+use MySQLReplication\Event\RowEvent\ColumnDTOCollection;
 use MySQLReplication\Event\RowEvent\RowEventDecoder;
+use MySQLReplication\Event\RowEvent\TableMap;
 use MySQLReplication\Repository\FieldDTO;
 use MySQLReplication\Repository\FieldDTOCollection;
 use MySQLReplication\Repository\RepositoryInterface;
@@ -157,6 +161,35 @@ class EventDecoderTest extends TestCase
         }
     }
 
+    public function testUnsupportedRowEventAdvancesPositionAndPreservesCachedTableMap(): void
+    {
+        $repository = $this->createMock(RepositoryInterface::class);
+        $repository->method('getFields')
+            ->with('app', 'items')
+            ->willReturn(new FieldDTOCollection([new FieldDTO('id', null, null, '', 'int', 'PRI')]));
+        $decoder = $this->decoder(repository: $repository);
+        $tableMap = $decoder->decode(EventPacket::response(
+            ConstEventType::TABLE_MAP_EVENT->value,
+            EventPacket::tableMap(),
+            80
+        ));
+        self::assertInstanceOf(TableMapDTO::class, $tableMap);
+
+        self::assertNull($decoder->decode(EventPacket::response(
+            ConstEventType::PARTIAL_UPDATE_ROWS_EVENT->value,
+            position: 120
+        )));
+        self::assertSame('120', $this->current->getBinLogPosition());
+
+        $body = self::writeRowV1Body(42);
+        $row = $decoder->decode(EventPacket::response(ConstEventType::WRITE_ROWS_EVENT_V1->value, $body, 160));
+        self::assertInstanceOf(WriteRowsDTO::class, $row);
+        self::assertSame($tableMap->tableMap, $row->tableMap);
+        self::assertSame([[
+            'id' => 42,
+        ]], $row->values);
+    }
+
     public function testFilteredRotateClearsCacheBeforeTableIdReuse(): void
     {
         $config = (new ConfigBuilder())->withEventsOnly([ConstEventType::WRITE_ROWS_EVENT_V1->value])->build();
@@ -167,7 +200,7 @@ class EventDecoderTest extends TestCase
                 ['app', 'replacement', new FieldDTOCollection([new FieldDTO('new_id', null, null, '', 'int', '')])],
             ]);
         $decoder = $this->decoder($config, repository: $repository);
-        $row = "\x07\x00\x00\x00\x00\x00\x00\x00\x01\x01\x00" . pack('V', 42);
+        $row = self::writeRowV1Body(42);
 
         self::assertNull(
             $decoder->decode(EventPacket::response(ConstEventType::TABLE_MAP_EVENT->value, EventPacket::tableMap()))
@@ -270,6 +303,27 @@ class EventDecoderTest extends TestCase
             self::assertNull($decoder->decode(EventPacket::response($type, '', 400 + $index)));
             self::assertSame((string)(400 + $index), $this->current->getBinLogPosition());
         }
+    }
+
+    public function testAllowedRowHeaderCanYieldAnIgnoredDto(): void
+    {
+        $headerType = ConstEventType::WRITE_ROWS_EVENT_V1->value;
+        $ignoredType = ConstEventType::DELETE_ROWS_EVENT_V1->value;
+        $config = (new ConfigBuilder())
+            ->withEventsOnly([$headerType, $ignoredType])
+            ->withEventsIgnore([$ignoredType])
+            ->build();
+        $ignoredDto = new DeleteRowsDTO(
+            new EventInfo(0, $ignoredType, 42, 19, '0', 0, false, $this->current),
+            new TableMap('app', 'items', '7', 0, new ColumnDTOCollection()),
+            0,
+            []
+        );
+        $rowDecoder = $this->createPartialMock(RowEventDecoder::class, ['decode']);
+        $rowDecoder->expects(self::once())->method('decode')->willReturn($ignoredDto);
+        $decoder = new EventDecoder($rowDecoder, $config, EventPacket::serverInfo(), false, $this->current);
+
+        self::assertNull($decoder->decode(EventPacket::response($headerType)));
     }
 
     #[DataProvider('gtidFilters')]
@@ -408,6 +462,12 @@ class EventDecoderTest extends TestCase
         yield 'short with checksum' => ['SELECT 1', true];
         yield 'long without checksum' => [str_repeat('SELECT 1; ', 30), false];
         yield 'long with checksum' => [str_repeat('SELECT 1; ', 30), true];
+    }
+
+    private static function writeRowV1Body(int $id): string
+    {
+        // Table ID 7, flags, one present column, and a null bitmap with no nulls.
+        return "\x07\x00\x00\x00\x00\x00\x00\x00\x01\x01\x00" . pack('V', $id);
     }
 
     private function decoder(
