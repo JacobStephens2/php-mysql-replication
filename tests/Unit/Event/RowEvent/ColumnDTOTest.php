@@ -30,6 +30,7 @@ class ColumnDTOTest extends TestCase
             'decimals' => 0,
             'bits' => 0,
             'bytes' => 0,
+            'dropped' => false,
         ], $column->jsonSerialize());
         self::assertSame(2, $reader->getReadBytes());
         self::assertSame("\xaa", $reader->read(1));

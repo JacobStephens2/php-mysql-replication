@@ -21,7 +21,8 @@ readonly class ColumnDTO implements JsonSerializable
         public int $precision,
         public int $decimals,
         public int $bits,
-        public int $bytes
+        public int $bytes,
+        public bool $dropped = false
     ) {
     }
 

@@ -20,7 +20,8 @@ final class ColumnDecoder
     public static function decodeMetadata(
         int $columnType,
         FieldDTO $fieldDTO,
-        BinaryDataReader $binaryDataReader
+        BinaryDataReader $binaryDataReader,
+        bool $dropped = false
     ): ColumnDTO {
         $maxLength = 0;
         $size = 0;
@@ -78,7 +79,8 @@ final class ColumnDecoder
             $precision,
             $decimals,
             $bits,
-            $bytes
+            $bytes,
+            $dropped
         );
     }
 

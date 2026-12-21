@@ -515,31 +515,41 @@ class RowEventDecoderTest extends TestCase
             ->with('app', 'altered')
             ->willReturn(new FieldDTOCollection([new FieldDTO('id', null, null, '', 'int', 'PRI')]));
 
+        $current = new BinLogCurrent();
         $decoder = new RowEventDecoder($repository, new ArrayCache(10));
 
-        // 2 columns in binlog: LONG + VARCHAR(50) encoded as BLOB/IGNORE metadata lengthSize=1 after drop.
+        // Live schema has only id. The table map was logged before DROP COLUMN, so it
+        // still carries LONG + VARCHAR. utf8mb4 VARCHAR(50) metadata is the 2-byte
+        // max byte length 200, then the null bitmap. That is not a 1-byte skip size.
         $tableMapBody = "\x07\x00\x00\x00\x00\x00\x00\x00\x03app\x00\x07altered\x00\x02"
             . chr(ConstFieldType::LONG) . chr(ConstFieldType::VARCHAR)
-            . "\x01\x05";
+            . "\x02\xc8\x00\x00";
         $tableMapDto = $decoder->decode(
-            $this->makeEventInfo(ConstEventType::TABLE_MAP_EVENT, strlen($tableMapBody), new BinLogCurrent()),
-            new BinaryDataReader($tableMapBody)
+            $this->makeEventInfo(ConstEventType::TABLE_MAP_EVENT, strlen($tableMapBody), $current, true),
+            $this->makeReader($tableMapBody, true, true)
         );
         self::assertInstanceOf(TableMapDTO::class, $tableMapDto);
-        self::assertSame('DROPPED_COLUMN_1', $tableMapDto->tableMap->columnDTOCollection->get(1)?->getName());
+        $droppedColumn = $tableMapDto->tableMap->columnDTOCollection->get(1);
+        self::assertSame('DROPPED_COLUMN_1', $droppedColumn?->getName());
+        self::assertSame(ConstFieldType::VARCHAR, $droppedColumn?->type);
+        self::assertTrue($droppedColumn?->dropped);
 
-        // Row payload: present bitmap 0x03 (2 bits), null bitmap 0x00, id=7 (4 bytes), dropped col (5 bytes).
-        $rowBody = "\x07\x00\x00\x00\x00\x00\x00\x00\x02\x00\x02\x03\x00" . pack('V', 7) . 'abcde';
+        // Present bitmap 0x03, null bitmap 0x00, id=1, length-prefixed 'A value'.
+        // The 4-byte CRC sits after the body and must not become another row.
+        $rowBody = "\x07\x00\x00\x00\x00\x00\x00\x00\x02\x00\x02\x03\x00" . pack('V', 1) . "\x07A value";
+        $reader = $this->makeReader($rowBody, true, true);
         $rowDto = $decoder->decode(
-            $this->makeEventInfo(ConstEventType::WRITE_ROWS_EVENT_V2, strlen($rowBody), new BinLogCurrent()),
-            new BinaryDataReader($rowBody)
+            $this->makeEventInfo(ConstEventType::WRITE_ROWS_EVENT_V2, strlen($rowBody), $current, true),
+            $reader
         );
 
         self::assertInstanceOf(WriteRowsDTO::class, $rowDto);
+        self::assertSame(1, $rowDto->changedRows);
         self::assertSame([[
-            'id' => 7,
+            'id' => 1,
             'DROPPED_COLUMN_1' => null,
         ]], $rowDto->values);
+        self::assertSame("\xde\xad\xbe\xef", $reader->getBinaryData());
     }
 
     public function testRegexFiltersAndTableMapCacheIsolationBetweenDecoders(): void
