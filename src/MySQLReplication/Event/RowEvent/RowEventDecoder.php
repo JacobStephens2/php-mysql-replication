@@ -87,7 +87,8 @@ readonly class RowEventDecoder
 
     public function decode(EventInfo $eventInfo, BinaryDataReader $binaryDataReader): TableMapDTO|RowsDTO|null
     {
-        $bodyEndBytes = $binaryDataReader->getReadBytes() + $eventInfo->getSizeNoHeader();
+        $bodyBytes = min($eventInfo->getSizeNoHeader(), $binaryDataReader->getBinaryDataLength());
+        $bodyEndBytes = $binaryDataReader->getReadBytes() + $bodyBytes;
 
         if ($eventInfo->type === ConstEventType::TABLE_MAP_EVENT->value) {
             return $this->decodeTableMap($eventInfo, $binaryDataReader);
