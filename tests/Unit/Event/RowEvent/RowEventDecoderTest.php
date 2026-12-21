@@ -423,6 +423,46 @@ class RowEventDecoderTest extends TestCase
         self::assertSame("\xde\xad\xbe\xef", $reader->getBinaryData());
     }
 
+    public function testDecodeDoesNotAcceptAPartialRowFilledFromTheChecksum(): void
+    {
+        $repository = $this->createMock(RepositoryInterface::class);
+        $repository->method('getFields')
+            ->willReturn(new FieldDTOCollection([new FieldDTO('id', null, null, '', 'int', 'PRI')]));
+
+        $current = new BinLogCurrent();
+        $decoder = new RowEventDecoder($repository, new ArrayCache(10));
+        $tableMapBody = "\x07\x00\x00\x00\x00\x00\x00\x00\x03app\x00\x05items\x00\x01\x03\x00";
+        $decoder->decode(
+            $this->makeEventInfo(ConstEventType::TABLE_MAP_EVENT, strlen($tableMapBody), $current, true),
+            $this->makeReader($tableMapBody, true, true)
+        );
+
+        // Two complete integer rows, then one spare byte that starts another row.
+        // The recorded size overruns the buffer. That partial row must not be
+        // completed from the CRC and returned as a write.
+        $rowBody = "\x07\x00\x00\x00\x00\x00\x00\x00\x02\x00\x01\x01"
+            . "\x00" . pack('V', 10)
+            . "\x00" . pack('V', 20)
+            . "\x00";
+        $reader = $this->makeReader($rowBody, true, true);
+        $dto = $decoder->decode(
+            $this->makeEventInfo(ConstEventType::WRITE_ROWS_EVENT_V2, strlen($rowBody) + 64, $current, true),
+            $reader
+        );
+
+        self::assertInstanceOf(WriteRowsDTO::class, $dto);
+        self::assertSame(2, $dto->changedRows);
+        self::assertSame([
+            [
+                'id' => 10,
+            ],
+            [
+                'id' => 20,
+            ],
+        ], $dto->values);
+        self::assertSame("\xde\xad\xbe\xef", $reader->getBinaryData());
+    }
+
     public function testUpdateRowsWithEmptyBeforeBitmapStillParseWhenAfterImageMakesProgress(): void
     {
         $repository = $this->createMock(RepositoryInterface::class);

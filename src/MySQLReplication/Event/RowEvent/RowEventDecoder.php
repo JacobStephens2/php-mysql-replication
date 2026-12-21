@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace MySQLReplication\Event\RowEvent;
 
 use MySQLReplication\BinaryDataReader\BinaryDataReader;
+use MySQLReplication\BinaryDataReader\ReadPastEventBodyException;
 use MySQLReplication\Cache\ArrayCache;
 use MySQLReplication\Config\Config;
 use MySQLReplication\Config\ConfigBuilder;
@@ -95,6 +96,8 @@ readonly class RowEventDecoder
 
         $bodyBytes = min($eventInfo->getSizeNoHeader(), $heldBodyBytes);
         $bodyEndBytes = $binaryDataReader->getReadBytes() + $bodyBytes;
+        // A row that has already started must not finish itself from the CRC or past the buffer.
+        $binaryDataReader->setReadEnd($bodyEndBytes);
 
         if ($eventInfo->type === ConstEventType::TABLE_MAP_EVENT->value) {
             return $this->decodeTableMap($eventInfo, $binaryDataReader);
@@ -264,7 +267,11 @@ readonly class RowEventDecoder
         $values = [];
         while ($binaryDataReader->getReadBytes() < $bodyEndBytes) {
             $readBytesBeforeRow = $binaryDataReader->getReadBytes();
-            $row = $readRow();
+            try {
+                $row = $readRow();
+            } catch (ReadPastEventBodyException) {
+                break;
+            }
             if ($binaryDataReader->getReadBytes() <= $readBytesBeforeRow) {
                 break;
             }
