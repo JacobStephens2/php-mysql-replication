@@ -87,7 +87,13 @@ readonly class RowEventDecoder
 
     public function decode(EventInfo $eventInfo, BinaryDataReader $binaryDataReader): TableMapDTO|RowsDTO|null
     {
-        $bodyBytes = min($eventInfo->getSizeNoHeader(), $binaryDataReader->getBinaryDataLength());
+        $heldBodyBytes = $binaryDataReader->getBinaryDataLength();
+        if ($eventInfo->checkSum) {
+            // The CRC stays on the reader. A recorded size past the body must not parse it as a row.
+            $heldBodyBytes = max(0, $heldBodyBytes - 4);
+        }
+
+        $bodyBytes = min($eventInfo->getSizeNoHeader(), $heldBodyBytes);
         $bodyEndBytes = $binaryDataReader->getReadBytes() + $bodyBytes;
 
         if ($eventInfo->type === ConstEventType::TABLE_MAP_EVENT->value) {
