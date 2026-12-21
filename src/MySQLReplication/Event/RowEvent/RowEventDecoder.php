@@ -5,11 +5,11 @@ declare(strict_types=1);
 namespace MySQLReplication\Event\RowEvent;
 
 use MySQLReplication\BinaryDataReader\BinaryDataReader;
+use MySQLReplication\BinaryDataReader\ReadPastEventBodyException;
 use MySQLReplication\Cache\ArrayCache;
 use MySQLReplication\Config\Config;
 use MySQLReplication\Config\ConfigBuilder;
 use MySQLReplication\Definitions\ConstEventType;
-use MySQLReplication\Definitions\ConstFieldType;
 use MySQLReplication\Event\DTO\DeleteRowsDTO;
 use MySQLReplication\Event\DTO\RowsDTO;
 use MySQLReplication\Event\DTO\TableMapDTO;
@@ -87,7 +87,16 @@ readonly class RowEventDecoder
 
     public function decode(EventInfo $eventInfo, BinaryDataReader $binaryDataReader): TableMapDTO|RowsDTO|null
     {
-        $bodyEndBytes = $binaryDataReader->getReadBytes() + $eventInfo->getSizeNoHeader();
+        $heldBodyBytes = $binaryDataReader->getBinaryDataLength();
+        if ($eventInfo->checkSum) {
+            // The CRC stays on the reader. A recorded size past the body must not parse it as a row.
+            $heldBodyBytes = max(0, $heldBodyBytes - 4);
+        }
+
+        $bodyBytes = min($eventInfo->getSizeNoHeader(), $heldBodyBytes);
+        $bodyEndBytes = $binaryDataReader->getReadBytes() + $bodyBytes;
+        // A row that has already started must not finish itself from the CRC or past the buffer.
+        $binaryDataReader->setReadEnd($bodyEndBytes);
 
         if ($eventInfo->type === ConstEventType::TABLE_MAP_EVENT->value) {
             return $this->decodeTableMap($eventInfo, $binaryDataReader);
@@ -179,18 +188,22 @@ readonly class RowEventDecoder
 
         $columnLength = strlen($columnTypes);
         for ($offset = 0; $offset < $columnLength; ++$offset) {
-            // this a dirty hack to prevent row events containing columns which have been dropped
-            if ($fieldDTOCollection->offsetExists($offset)) {
-                $type = ord($columnTypes[$offset]);
-                $fieldDTO = $fieldDTOCollection->offsetGet($offset);
-            } else {
-                $type = ConstFieldType::IGNORE;
+            // A column can leave the live schema and stay in this table map. Metadata and
+            // the row image still follow the binlog type; the value is reported as null.
+            $dropped = !$fieldDTOCollection->offsetExists($offset);
+            $type = ord($columnTypes[$offset]);
+            if ($dropped) {
                 $fieldDTO = FieldDTO::makeDummy($offset);
                 $fieldDTOCollection->offsetSet($offset, $fieldDTO);
+            } else {
+                $fieldDTO = $fieldDTOCollection->offsetGet($offset);
             }
 
             if ($fieldDTO) {
-                $columnDTOCollection->set($offset, ColumnDecoder::decodeMetadata($type, $fieldDTO, $binaryDataReader));
+                $columnDTOCollection->set(
+                    $offset,
+                    ColumnDecoder::decodeMetadata($type, $fieldDTO, $binaryDataReader, $dropped)
+                );
             }
         }
 
@@ -257,7 +270,11 @@ readonly class RowEventDecoder
         $values = [];
         while ($binaryDataReader->getReadBytes() < $bodyEndBytes) {
             $readBytesBeforeRow = $binaryDataReader->getReadBytes();
-            $row = $readRow();
+            try {
+                $row = $readRow();
+            } catch (ReadPastEventBodyException) {
+                break;
+            }
             if ($binaryDataReader->getReadBytes() <= $readBytesBeforeRow) {
                 break;
             }
@@ -296,7 +313,8 @@ readonly class RowEventDecoder
             if ($this->isBitSet($nullBitmap, $nullBitmapIndex)) {
                 $values[$name] = null;
             } else {
-                $values[$name] = ColumnDecoder::decodeValue($columnDTO, $binaryDataReader);
+                $decoded = ColumnDecoder::decodeValue($columnDTO, $binaryDataReader);
+                $values[$name] = $columnDTO->dropped ? null : $decoded;
             }
 
             ++$nullBitmapIndex;

@@ -38,9 +38,16 @@ class BinaryDataReader
 
     private int $readBytes = 0;
 
+    private ?int $readEnd = null;
+
     public function __construct(
         private string $binaryData
     ) {
+    }
+
+    public function setReadEnd(int $readEnd): void
+    {
+        $this->readEnd = $readEnd;
     }
 
     public static function pack64bit(int $value): string
@@ -70,6 +77,12 @@ class BinaryDataReader
 
     public function read(int $length): string
     {
+        if ($this->readEnd !== null && $this->readBytes + $length > $this->readEnd) {
+            throw new ReadPastEventBodyException(
+                'Read of ' . $length . ' bytes at offset ' . $this->readBytes . ' passes ' . $this->readEnd
+            );
+        }
+
         $return = substr($this->binaryData, 0, $length);
         $this->readBytes += $length;
         $this->binaryData = substr($this->binaryData, $length);
