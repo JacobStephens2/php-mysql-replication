@@ -271,7 +271,8 @@ final readonly class BinaryJsonDecoder
         } elseif ($value === null) {
             $this->formatter->formatValueNull();
         } else {
-            $this->formatter->formatValueNumeric($value);
+            // The 64-bit integer readers may append fractional zeros from the BCMath scale.
+            $this->formatter->formatValueNumeric(is_string($value) ? explode('.', $value, 2)[0] : $value);
         }
     }
 
