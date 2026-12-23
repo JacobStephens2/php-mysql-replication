@@ -15,7 +15,9 @@ class JsonBinaryDecoderFormatter
 
     public function formatValueNumeric(int|string|null|float|bool $val): void
     {
-        $this->jsonString .= $val;
+        $this->jsonString .= is_float($val)
+            ? json_encode($val, JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR)
+            : $val;
     }
 
     public function formatValue(int|string|null|float|bool $val): void

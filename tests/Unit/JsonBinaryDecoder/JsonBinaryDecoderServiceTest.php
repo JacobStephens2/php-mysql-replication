@@ -49,10 +49,20 @@ class JsonBinaryDecoderServiceTest extends TestCase
 
         self::assertSame('prefix:@14{"A":2!}|', $decoder->parseToString());
         self::assertSame("\x05\x09\x00", $reader->getBinaryData());
-        self::assertSame('prefix:@14{"A":2!}"9"|', $decoder->parseToString());
+        self::assertSame('prefix:@14{"A":2!}9!|', $decoder->parseToString());
         self::assertSame('', $reader->getBinaryData());
         self::assertSame('null', $decoder->parseToString());
-        self::assertSame('prefix:@14{"A":2!}"9"', $formatter->jsonString);
+        self::assertSame('prefix:@14{"A":2!}9!', $formatter->jsonString);
+    }
+
+    public function testRootLiteralLeavesTheNextDocumentUnread(): void
+    {
+        $nextDocument = "\x05\x07\x00"; // Standalone INT16 7.
+        $reader = new BinaryDataReader("\x04\x00" . $nextDocument);
+        $decoder = new JsonBinaryDecoderService($reader, new JsonBinaryDecoderFormatter());
+
+        self::assertSame('null', $decoder->parseToString());
+        self::assertSame($nextDocument, $reader->getBinaryData());
     }
 
     public function testContainerValidationUsesLengthAtConstruction(): void

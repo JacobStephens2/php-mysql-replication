@@ -1,5 +1,9 @@
 # Release Notes
 
+## Unreleased
+
+- MySQL JSON columns emit numbers, booleans, and JSON null as unquoted values at any depth. Numeric strings stay quoted. Unsigned 32-bit integers decode as JSON numbers.
+
 ## v8.0.1 (2024-01-31)
 
 - Added: auto authorisation packet switching

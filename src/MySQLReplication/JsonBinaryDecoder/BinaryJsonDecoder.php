@@ -93,7 +93,7 @@ final readonly class BinaryJsonDecoder
             self::LARGE_OBJECT => $this->writeContainer(true, self::LARGE_OFFSET_SIZE),
             self::SMALL_ARRAY => $this->writeContainer(false, self::SMALL_OFFSET_SIZE),
             self::LARGE_ARRAY => $this->writeContainer(false, self::LARGE_OFFSET_SIZE),
-            default => $this->writeScalar($this->readScalar($type), false),
+            default => $this->writeScalar($type, $this->readScalar($type)),
         };
     }
 
@@ -141,7 +141,7 @@ final readonly class BinaryJsonDecoder
 
         $entries = [];
         for ($i = 0; $i !== $elementCount; ++$i) {
-            $entries[] = $this->readEntry($bytes, $offsetSize, $valueEntrySize);
+            $entries[] = $this->readEntry($bytes, $offsetSize);
         }
 
         $keys = [];
@@ -165,7 +165,7 @@ final readonly class BinaryJsonDecoder
             if ($entry->isResolved) {
                 /** @var bool|float|int|string|null $value */
                 $value = $entry->value;
-                $this->writeScalar($value, true);
+                $this->writeScalar($entry->type, $value);
             } else {
                 $this->ensureOffset($entry->offset);
                 $this->writeValue($entry->type);
@@ -179,17 +179,14 @@ final readonly class BinaryJsonDecoder
         }
     }
 
-    private function readEntry(int $bytes, int $offsetSize, int $valueEntrySize): JsonBinaryDecoderValue
+    private function readEntry(int $bytes, int $offsetSize): JsonBinaryDecoderValue
     {
         $type = $this->reader->readUInt8();
 
         if (self::isInlineType($type, $offsetSize)) {
+            $entryEnd = $this->reader->getReadBytes() + $offsetSize;
             $value = $this->readScalar($type);
-
-            // Consume any padding after the tag and the two-byte integer.
-            if ($type === self::UINT16 || $type === self::INT16) {
-                $this->reader->read($valueEntrySize - 3);
-            }
+            $this->reader->advance($entryEnd - $this->reader->getReadBytes());
 
             return new JsonBinaryDecoderValue(true, $value, $type);
         }
@@ -221,6 +218,7 @@ final readonly class BinaryJsonDecoder
             self::INT32 => $this->reader->readInt32(),
             self::INT64 => $this->reader->readInt64(),
             self::UINT16 => $this->reader->readUInt16(),
+            self::UINT32 => $this->reader->readUInt32(),
             self::UINT64 => $this->reader->readUInt64(),
             self::DOUBLE => $this->reader->readDouble(),
             self::STRING => $this->reader->read($this->readVariableInt()),
@@ -233,7 +231,7 @@ final readonly class BinaryJsonDecoder
 
     private function readLiteral(): ?bool
     {
-        $literal = ord($this->reader->read(BinaryDataReader::UNSIGNED_SHORT_LENGTH));
+        $literal = $this->reader->readUInt8();
         if ($literal === self::LITERAL_NULL) {
             return null;
         }
@@ -264,15 +262,15 @@ final readonly class BinaryJsonDecoder
         return $len;
     }
 
-    private function writeScalar(bool|float|int|string|null $value, bool $inline): void
+    private function writeScalar(int $type, bool|float|int|string|null $value): void
     {
-        if (is_bool($value)) {
+        if ($type === self::STRING) {
+            $this->formatter->formatValue($value);
+        } elseif (is_bool($value)) {
             $this->formatter->formatValueBool($value);
-        } elseif (!$inline) {
-            $this->formatter->formatValue($value ?? 'null');
         } elseif ($value === null) {
             $this->formatter->formatValueNull();
-        } elseif (is_numeric($value)) {
+        } else {
             $this->formatter->formatValueNumeric($value);
         }
     }
