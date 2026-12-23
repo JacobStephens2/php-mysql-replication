@@ -15,7 +15,7 @@ class JsonBinaryDecoderFormatter
 
     public function formatValueNumeric(int|string|null|float|bool $val): void
     {
-        $this->jsonString .= $val;
+        $this->jsonString .= is_float($val) ? self::encodeDouble($val) : $val;
     }
 
     public function formatValue(int|string|null|float|bool $val): void
@@ -61,6 +61,19 @@ class JsonBinaryDecoderFormatter
     public function getJsonString(): string
     {
         return $this->jsonString;
+    }
+
+    private static function encodeDouble(float $value): string
+    {
+        $json = json_encode($value, JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR);
+        if ((float)$json === $value) {
+            return $json;
+        }
+
+        // A custom serialize_precision can round the value. Use 17 locale-independent digits for a round trip.
+        $number = sprintf('%.17h', $value);
+
+        return strpbrk($number, '.e') === false ? $number . '.0' : $number;
     }
 
     /**

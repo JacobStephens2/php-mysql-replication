@@ -723,6 +723,26 @@ class RowEventDecoderTest extends TestCase
         self::assertSame('100000', $row['dec_zero']);
     }
 
+    public function testBigIntColumnsUseTheConfiguredBcMathScale(): void
+    {
+        $fields = new FieldDTOCollection([
+            new FieldDTO('signed_value', null, null, '', 'bigint', ''),
+            new FieldDTO('unsigned_value', null, null, '', 'bigint unsigned', ''),
+        ]);
+        $columnTypes = str_repeat(chr(ConstFieldType::LONGLONG), 2);
+        $payload = pack('V2', 0, 0x80000000) . str_repeat("\xff", 8);
+
+        $scale = bcscale(2);
+        try {
+            $dto = $this->decodeSingleRow($fields, $columnTypes, '', "\x03\x00", $payload);
+        } finally {
+            bcscale($scale);
+        }
+
+        self::assertSame('-9223372036854775808.00', $dto->values[0]['signed_value']);
+        self::assertSame('18446744073709551615.00', $dto->values[0]['unsigned_value']);
+    }
+
     public function testDecodeTemporalColumnTypes(): void
     {
         $fields = new FieldDTOCollection([
