@@ -135,8 +135,9 @@ class BinaryDataReader
     public function unpackUInt64(string $binary): string
     {
         $data = self::unpack('V*', $binary);
+        $highBits = bcmul((string)$data[2], bcpow('2', '32', scale: 0), scale: 0);
 
-        return bcadd((string)$data[1], bcmul((string)$data[2], bcpow('2', '32')));
+        return bcadd((string)$data[1], $highBits, scale: 0);
     }
 
     public function readInt24(): int
@@ -155,7 +156,7 @@ class BinaryDataReader
     {
         $data = self::unpack('V*', $this->read(self::UNSIGNED_INT64_LENGTH));
 
-        return bcadd((string)$data[1], (string)($data[2] << 32));
+        return bcadd((string)$data[1], (string)($data[2] << 32), scale: 0);
     }
 
     public function readLengthString(int $size): string

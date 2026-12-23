@@ -74,6 +74,29 @@ class BinaryJsonDecoderTest extends TestCase
         yield 'backspace key' => ['0001000d000b00010004010008', '{"\\b":true}'];
     }
 
+    public function testDecodes64BitIntegersWithNonzeroBcMathScale(): void
+    {
+        $scale = bcscale(2);
+        try {
+            self::assertSame('-9223372036854775808', BinaryJsonDecoder::decode("\x09\x00\x00\x00\x00\x00\x00\x00\x80"));
+            self::assertSame('18446744073709551615', BinaryJsonDecoder::decode("\x0a\xff\xff\xff\xff\xff\xff\xff\xff"));
+        } finally {
+            bcscale($scale);
+        }
+    }
+
+    public function testDecodesDoublesWhenPhpSerializationRoundsThem(): void
+    {
+        $precision = ini_set('serialize_precision', '14');
+        self::assertIsString($precision);
+        try {
+            self::assertSame('1.2345678901234567', BinaryJsonDecoder::decode("\x0b" . pack('e', 1.2345678901234567)));
+            self::assertSame('9007199254740991.0', BinaryJsonDecoder::decode("\x0b" . pack('e', 9007199254740991.0)));
+        } finally {
+            ini_set('serialize_precision', $precision);
+        }
+    }
+
     public function testUnsupportedTagThrowsDecoderException(): void
     {
         $this->expectException(JsonBinaryDecoderException::class);
