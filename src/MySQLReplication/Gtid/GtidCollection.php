@@ -12,14 +12,30 @@ use MySQLReplication\BinaryDataReader\BinaryDataReader;
  */
 class GtidCollection extends ArrayCollection
 {
+    public function __toString(): string
+    {
+        return implode(',', $this->toArray());
+    }
+
     public static function makeCollectionFromString(string $gtids): self
     {
         $collection = new self();
         foreach (array_filter(explode(',', $gtids)) as $gtid) {
-            $collection->add(new Gtid($gtid));
+            $collection->merge(new Gtid(trim($gtid)));
         }
 
         return $collection;
+    }
+
+    public function merge(Gtid $gtid): void
+    {
+        foreach ($this as $source) {
+            if ($source->mergeIfSameSource($gtid)) {
+                return;
+            }
+        }
+
+        $this->add($gtid);
     }
 
     public function getEncodedLength(): int

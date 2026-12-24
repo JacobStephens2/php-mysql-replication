@@ -6,6 +6,7 @@ namespace MySQLReplication;
 
 use Doctrine\DBAL\Connection;
 use Doctrine\DBAL\DriverManager;
+use MySQLReplication\BinLog\BinLogCurrent;
 use MySQLReplication\BinLog\BinLogServerInfo;
 use MySQLReplication\BinLog\BinLogSocketConnect;
 use MySQLReplication\Cache\ArrayCache;
@@ -66,12 +67,7 @@ class MySQLReplicationFactory
         $this->event = new Event(
             $this->binLogSocketConnect,
             new EventDecoder(
-                new RowEventDecoder(
-                    $repository,
-                    $cache,
-                    $config,
-                    $logger
-                ),
+                new RowEventDecoder($repository, $cache, $config, $logger),
                 $config,
                 $this->binLogSocketConnect->getBinLogServerInfo(),
                 $this->binLogSocketConnect->getCheckSum(),

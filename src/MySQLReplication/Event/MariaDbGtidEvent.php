@@ -10,12 +10,9 @@ class MariaDbGtidEvent extends EventCommon
 {
     public function makeMariaDbGTIDLogDTO(): MariaDbGtidLogDTO
     {
-        $mariaDbGtid = $this->binaryDataReader->readUInt64();
+        $mariaDbGtid = explode('.', $this->binaryDataReader->readUInt64(), 2)[0];
         $domainId = $this->binaryDataReader->readUInt32();
         $flag = $this->binaryDataReader->readUInt8();
-
-        $this->eventInfo->binLogCurrent
-            ->setMariaDbGtid($mariaDbGtid);
 
         return new MariaDbGtidLogDTO($this->eventInfo, $flag, $domainId, $mariaDbGtid);
     }

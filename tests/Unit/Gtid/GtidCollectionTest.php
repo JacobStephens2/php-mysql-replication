@@ -22,6 +22,14 @@ class GtidCollectionTest extends TestCase
         $this->gtidCollection->add(new Gtid('BBBBBBBB-CCCC-FFFF-DDDD-AAAAAAAAAAAA:1'));
     }
 
+    public function testCombinesOutOfOrderIntervalsForRepeatedSources(): void
+    {
+        $sid = '00112233-4455-6677-8899-aabbccddeeff';
+        $set = GtidCollection::makeCollectionFromString($sid . ':7-9,' . strtoupper($sid) . ':10:1-3');
+
+        self::assertSame($sid . ':1-3:7-10', (string)$set);
+    }
+
     public function testShouldGetEncodedLength(): void
     {
         self::assertSame(88, $this->gtidCollection->getEncodedLength());
@@ -39,12 +47,13 @@ class GtidCollectionTest extends TestCase
         $set = GtidCollection::makeCollectionFromString('00112233-4455-6677-8899-aabbccddeeff:' . PHP_INT_MAX);
 
         self::assertSame(48, $set->getEncodedLength());
+        self::assertSame('0000000000000080', bin2hex(substr($set->getEncoded(), -8)));
     }
 
     public function testShouldGetEncoded(): void
     {
         self::assertSame(
-            '02000000000000009b1c8d182a7611e5a26b000c2976f3f301000000000000000100000000000000b8b5020000000000bbbbbbbbccccffffddddaaaaaaaaaaaa010000000000000001000000000000000200000000000000',
+            '02000000000000009b1c8d182a7611e5a26b000c2976f3f301000000000000000100000000000000b9b5020000000000bbbbbbbbccccffffddddaaaaaaaaaaaa010000000000000001000000000000000200000000000000',
             bin2hex($this->gtidCollection->getEncoded())
         );
     }

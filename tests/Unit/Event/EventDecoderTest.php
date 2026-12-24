@@ -46,8 +46,6 @@ class EventDecoderTest extends TestCase
         $this->current = new BinLogCurrent();
         $this->current->setBinLogPosition('4');
         $this->current->setBinFileName('binlog.000001');
-        $this->current->setGtid('previous-gtid');
-        $this->current->setMariaDbGtid('7');
     }
 
     protected function tearDown(): void
@@ -326,21 +324,117 @@ class EventDecoderTest extends TestCase
         self::assertNull($decoder->decode(EventPacket::response($headerType)));
     }
 
-    #[DataProvider('gtidFilters')]
-    public function testMysqlGtidUpdatesStateBeforeDispatchFiltering(bool $allowed, bool $checksum): void
+    public function testResumeSetAdvancesOnlyAtXid(): void
     {
-        $config = (new ConfigBuilder())->withEventsIgnore(
-            $allowed ? [] : [ConstEventType::GTID_LOG_EVENT->value]
-        )->build();
+        $sid = '00112233-4455-6677-8899-aabbccddeeff';
+        $this->current->setGtid($sid . ':1-8');
+        $decoder = $this->decoder();
+        $decoder->decode(EventPacket::response(
+            ConstEventType::GTID_LOG_EVENT->value,
+            EventPacket::mysqlGtid(9, 1)
+        ));
+        $pending = $this->current->getGtid();
+        $decoder->decode(EventPacket::response(ConstEventType::XID_EVENT->value, pack('P', 1)));
+
+        self::assertSame([$sid . ':1-8', $sid . ':1-9'], [$pending, $this->current->getGtid()]);
+    }
+
+    public function testFilteredCommitBridgesIntervalsAndPreservesOtherSources(): void
+    {
+        $sid = '00112233-4455-6677-8899-aabbccddeeff';
+        $other = '12345678-aaaa-bbbb-cccc-123456789abc:3-7';
+        $this->current->setGtid($other . ',' . $sid . ':1-3:5-7:10');
+        $decoder = $this->decoder(
+            (new ConfigBuilder())->withEventsIgnore([ConstEventType::QUERY_EVENT->value])->build()
+        );
+        $query = static fn (string $sql) => $decoder->decode(
+            EventPacket::response(ConstEventType::QUERY_EVENT->value, EventPacket::query($sql))
+        );
+        $decoder->decode(EventPacket::response(ConstEventType::GTID_LOG_EVENT->value, EventPacket::mysqlGtid(4)));
+        self::assertNull($query('BEGIN'));
+        self::assertNull($query('INSERT INTO items VALUES (1)'));
+        self::assertSame($other . ',' . $sid . ':1-3:5-7:10', $this->current->getGtid());
+        self::assertNull($query('commit;'));
+        self::assertSame($other . ',' . $sid . ':1-7:10', $this->current->getGtid());
+    }
+
+    public function testRollbackDiscardsPendingTransaction(): void
+    {
+        $seed = '00112233-4455-6677-8899-aabbccddeeff:1-7:10';
+        $this->current->setGtid($seed);
+        $decoder = $this->decoder();
+        $decoder->decode(EventPacket::response(ConstEventType::GTID_LOG_EVENT->value, EventPacket::mysqlGtid(8)));
+        foreach (['BEGIN', 'ROLLBACK', 'COMMIT'] as $query) {
+            $decoder->decode(EventPacket::response(ConstEventType::QUERY_EVENT->value, EventPacket::query($query)));
+        }
+
+        self::assertSame($seed, $this->current->getGtid());
+    }
+
+    public function testStandaloneQueryExtendsTheFollowingInterval(): void
+    {
+        $sid = '00112233-4455-6677-8899-aabbccddeeff';
+        $this->current->setGtid($sid . ':1-7:10');
+        $decoder = $this->decoder();
+        $decoder->decode(EventPacket::response(ConstEventType::GTID_LOG_EVENT->value, EventPacket::mysqlGtid(9)));
+        $decoder->decode(EventPacket::response(
+            ConstEventType::QUERY_EVENT->value,
+            EventPacket::query('CREATE TABLE items (id INT)')
+        ));
+
+        self::assertSame($sid . ':1-7:9-10', $this->current->getGtid());
+    }
+
+    public function testResumeSequencesAreIntegersAtNonzeroBcScale(): void
+    {
+        $decoder = $this->decoder();
+        $scale = bcscale(2);
+        try {
+            $decoder->decode(EventPacket::response(ConstEventType::GTID_LOG_EVENT->value, EventPacket::mysqlGtid(9)));
+            $decoder->decode(EventPacket::response(ConstEventType::XID_EVENT->value, pack('P', 1)));
+            $maria = $this->decoder(serverInfo: EventPacket::serverInfo(true));
+            $maria->decode(
+                EventPacket::response(ConstEventType::MARIA_GTID_EVENT->value, EventPacket::mariaDbGtid(3, 1))
+            );
+            $maria->decode(EventPacket::response(ConstEventType::XID_EVENT->value, pack('P', 2)));
+        } finally {
+            bcscale($scale);
+        }
+
+        self::assertSame('00112233-4455-6677-8899-aabbccddeeff:9', $this->current->getGtid());
+        self::assertSame('1-42-3', $this->current->getMariaDbGtid());
+    }
+
+    public function testXaGroupWaitsForPrepare(): void
+    {
+        $decoder = $this->decoder();
+        $decoder->decode(EventPacket::response(ConstEventType::GTID_LOG_EVENT->value, EventPacket::mysqlGtid(9)));
+        foreach (["XA START X'61',X'',1", "XA END X'61',X'',1"] as $query) {
+            $decoder->decode(EventPacket::response(ConstEventType::QUERY_EVENT->value, EventPacket::query($query)));
+            self::assertSame('', $this->current->getGtid());
+        }
+
+        $decoder->decode(
+            EventPacket::response(ConstEventType::XA_PREPARE_LOG_EVENT->value, pack('CVVV', 0, 1, 1, 0) . 'a')
+        );
+        self::assertSame('00112233-4455-6677-8899-aabbccddeeff:9', $this->current->getGtid());
+    }
+
+    #[DataProvider('gtidFilters')]
+    public function testMysqlGtidWaitsForFilteredXid(bool $allowed, bool $checksum): void
+    {
+        $config = (new ConfigBuilder())->withEventsOnly($allowed ? [ConstEventType::GTID_LOG_EVENT->value] : [
+            ConstEventType::QUERY_EVENT->value,
+        ])->build();
         $decoder = $this->decoder($config, $checksum);
         $dto = $decoder->decode(EventPacket::response(
             ConstEventType::GTID_LOG_EVENT->value,
-            "\x01" . hex2bin('00112233445566778899aabbccddeeff') . pack('P', 9),
+            EventPacket::mysqlGtid(9, 1),
             200,
             $checksum
         ));
 
-        self::assertSame('00112233-4455-6677-8899-aabbccddeeff:9', $this->current->getGtid());
+        self::assertSame('', $this->current->getGtid());
         self::assertSame('200', $this->current->getBinLogPosition());
         if ($allowed) {
             self::assertInstanceOf(GTIDLogDTO::class, $dto);
@@ -351,23 +445,28 @@ class EventDecoderTest extends TestCase
         } else {
             self::assertNull($dto);
         }
+        self::assertNull($decoder->decode(
+            EventPacket::response(ConstEventType::XID_EVENT->value, pack('P', 1), 220, $checksum)
+        ));
+        self::assertSame('00112233-4455-6677-8899-aabbccddeeff:9', $this->current->getGtid());
     }
 
     #[DataProvider('gtidFilters')]
-    public function testMariaDbGtidUpdatesStateBeforeDispatchFiltering(bool $allowed, bool $checksum): void
+    public function testMariaDbGtidWaitsForStandaloneQuery(bool $allowed, bool $checksum): void
     {
+        $this->current->setMariaDbGtid('0-1-7,12-8-10');
         $config = (new ConfigBuilder())->withEventsIgnore(
             $allowed ? [] : [ConstEventType::MARIA_GTID_EVENT->value]
         )->build();
         $decoder = $this->decoder($config, $checksum, EventPacket::serverInfo(true));
         $dto = $decoder->decode(EventPacket::response(
             ConstEventType::MARIA_GTID_EVENT->value,
-            pack('PVC', 11, 12, 3),
+            EventPacket::mariaDbGtid(11, 12, 3),
             250,
             $checksum
         ));
 
-        self::assertSame('11', $this->current->getMariaDbGtid());
+        self::assertSame('0-1-7,12-8-10', $this->current->getMariaDbGtid());
         self::assertSame('250', $this->current->getBinLogPosition());
         if ($allowed) {
             self::assertInstanceOf(MariaDbGtidLogDTO::class, $dto);
@@ -379,6 +478,78 @@ class EventDecoderTest extends TestCase
         } else {
             self::assertNull($dto);
         }
+        $decoder->decode(EventPacket::response(
+            ConstEventType::QUERY_EVENT->value,
+            EventPacket::query('CREATE TABLE items (id INT)'),
+            280,
+            $checksum
+        ));
+        self::assertSame('0-1-7,12-42-11', $this->current->getMariaDbGtid());
+    }
+
+    public function testMariaDbTransactionWaitsForXidWithoutBeginQuery(): void
+    {
+        // Older checkpoints stored only the sequence, without a domain or server.
+        $this->current->setMariaDbGtid('7');
+        $decoder = $this->decoder(serverInfo: EventPacket::serverInfo(true));
+        $decoder->decode(
+            EventPacket::response(ConstEventType::MARIA_GTID_EVENT->value, EventPacket::mariaDbGtid(11, 0, 4))
+        );
+        $decoder->decode(
+            EventPacket::response(ConstEventType::QUERY_EVENT->value, EventPacket::query('UPDATE t SET i=1'))
+        );
+        self::assertSame('7', $this->current->getMariaDbGtid());
+
+        $decoder->decode(EventPacket::response(ConstEventType::XID_EVENT->value, pack('P', 1)));
+        self::assertSame('0-42-11', $this->current->getMariaDbGtid());
+    }
+
+    public function testMariaDbCommitPreservesOtherDomainsAndUnsignedServerId(): void
+    {
+        $this->current->setMariaDbGtid('0-42-11');
+        $decoder = $this->decoder(serverInfo: EventPacket::serverInfo(true));
+        $decoder->decode(EventPacket::response(
+            ConstEventType::MARIA_GTID_EVENT->value,
+            EventPacket::mariaDbGtid(2, 5),
+            serverId: 4000000000
+        ));
+        $decoder->decode(EventPacket::response(ConstEventType::QUERY_EVENT->value, EventPacket::query('COMMIT')));
+        self::assertSame('0-42-11,5-4000000000-2', $this->current->getMariaDbGtid());
+    }
+
+    #[DataProvider('statementsWithDummyMarker')]
+    public function testMariaDbDummyCommentInsideDdlStillFinishesStandaloneGroup(string $query): void
+    {
+        $decoder = $this->decoder(serverInfo: EventPacket::serverInfo(true));
+        $decoder->decode(EventPacket::response(
+            ConstEventType::MARIA_GTID_EVENT->value,
+            EventPacket::mariaDbGtid(11, 12, 1)
+        ));
+        $decoder->decode(
+            EventPacket::response(ConstEventType::QUERY_EVENT->value, EventPacket::query('# Dummy event'))
+        );
+        self::assertSame('', $this->current->getMariaDbGtid());
+
+        $decoder->decode(EventPacket::response(ConstEventType::QUERY_EVENT->value, EventPacket::query($query)));
+        self::assertSame('12-42-11', $this->current->getMariaDbGtid());
+    }
+
+    public static function statementsWithDummyMarker(): iterable
+    {
+        yield 'quoted marker' => ["CREATE TABLE t (id INT) COMMENT='# Dummy event'"];
+        yield 'leading comment' => ["# Dump schema\nCREATE TABLE t (id INT)"];
+    }
+
+    public function testReplayingAnOlderMariaDbGroupPreservesTheLatestPosition(): void
+    {
+        $this->current->setMariaDbGtid('0-7-11');
+        $decoder = $this->decoder(serverInfo: EventPacket::serverInfo(true));
+        $decoder->decode(
+            EventPacket::response(ConstEventType::MARIA_GTID_EVENT->value, EventPacket::mariaDbGtid(10, 0))
+        );
+        $decoder->decode(EventPacket::response(ConstEventType::XID_EVENT->value, pack('P', 1)));
+
+        self::assertSame('0-7-11', $this->current->getMariaDbGtid());
     }
 
     public static function gtidFilters(): iterable

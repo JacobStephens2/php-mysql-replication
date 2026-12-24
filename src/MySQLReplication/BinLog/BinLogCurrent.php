@@ -38,7 +38,7 @@ class BinLogCurrent implements JsonSerializable
 
     public function getGtid(): string
     {
-        return $this->gtid;
+        return $this->gtid ?? '';
     }
 
     public function setGtid(string $gtid): void
@@ -48,7 +48,7 @@ class BinLogCurrent implements JsonSerializable
 
     public function getMariaDbGtid(): string
     {
-        return $this->mariaDbGtid;
+        return $this->mariaDbGtid ?? '';
     }
 
     public function setMariaDbGtid(string $mariaDbGtid): void

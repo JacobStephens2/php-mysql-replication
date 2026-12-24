@@ -25,24 +25,43 @@ class Gtid
         }
 
         $this->sid = $matches[1];
-        foreach (array_filter(explode(':', $matches[2])) as $k) {
-            $this->intervals[] = explode('-', $k);
+        $ranges = [];
+        foreach (explode(':', substr($matches[2], 1)) as $range) {
+            $bounds = explode('-', $range);
+            $ranges[] = [(int)$bounds[0], (int)($bounds[1] ?? $bounds[0])];
         }
-        $this->sid = str_replace('-', '', $this->sid);
+        $this->mergeIntervals($ranges);
+    }
+
+    public function __toString(): string
+    {
+        $gtid = $this->sid;
+        foreach ($this->intervals as [$start, $end]) {
+            $gtid .= ':' . ($start === $end ? $start : $start . '-' . $end);
+        }
+
+        return $gtid;
+    }
+
+    public function mergeIfSameSource(self $gtid): bool
+    {
+        if (strcasecmp($this->sid, $gtid->sid) !== 0) {
+            return false;
+        }
+
+        $this->mergeIntervals($gtid->intervals);
+        return true;
     }
 
     public function getEncoded(): string
     {
-        $buffer = pack('H*', $this->sid);
+        $buffer = pack('H*', str_replace('-', '', $this->sid));
         $buffer .= BinaryDataReader::pack64bit(count($this->intervals));
 
-        foreach ($this->intervals as $interval) {
-            $buffer .= BinaryDataReader::pack64bit((int)$interval[0]);
-            if (count($interval) !== 1) {
-                $buffer .= BinaryDataReader::pack64bit((int)$interval[1]);
-            } else {
-                $buffer .= BinaryDataReader::pack64bit($interval[0] + 1);
-            }
+        foreach ($this->intervals as [$start, $end]) {
+            $buffer .= BinaryDataReader::pack64bit($start);
+            // The wire interval excludes its upper bound. Keep the high bit in integer form.
+            $buffer .= BinaryDataReader::pack64bit($end === PHP_INT_MAX ? PHP_INT_MIN : $end + 1);
         }
 
         return $buffer;
@@ -53,5 +72,25 @@ class Gtid
         return self::SID_LENGTH
             + BinaryDataReader::UNSIGNED_INT64_LENGTH
             + self::INTERVAL_LENGTH * count($this->intervals);
+    }
+
+    private function mergeIntervals(array $ranges): void
+    {
+        $last = count($this->intervals) - 1;
+        if ($last >= 0 && $ranges[0][0] < $this->intervals[$last][0]) {
+            $ranges = array_merge($this->intervals, $ranges);
+            $this->intervals = [];
+        }
+        if (count($ranges) > 1) {
+            sort($ranges);
+        }
+        foreach ($ranges as [$start, $end]) {
+            $last = count($this->intervals) - 1;
+            if ($last >= 0 && $start - 1 <= $this->intervals[$last][1]) {
+                $this->intervals[$last][1] = max($end, $this->intervals[$last][1]);
+            } else {
+                $this->intervals[] = [$start, $end];
+            }
+        }
     }
 }

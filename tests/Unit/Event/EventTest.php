@@ -35,6 +35,7 @@ class EventTest extends TestCase
             ),
             "\xfe",
             EventPacket::response(250, 'unknown', 300, true),
+            EventPacket::response(ConstEventType::XID_EVENT->value, pack('P', 1), 320, true),
         ], $current) extends BinLogSocketConnect {
             public function __construct(
                 private array $responses,
@@ -94,7 +95,7 @@ class EventTest extends TestCase
 
         $event->consume();
         self::assertCount(1, $events);
-        self::assertSame('00112233-4455-6677-8899-aabbccddeeff:9', $current->getGtid());
+        self::assertSame('', $current->getGtid());
         self::assertSame('200', $current->getBinLogPosition());
 
         $event->consume();
@@ -104,5 +105,12 @@ class EventTest extends TestCase
         $event->consume();
         self::assertCount(1, $events);
         self::assertSame('300', $events[0]->getEventInfo()->binLogCurrent->getBinLogPosition());
+        self::assertSame('', $current->getGtid());
+
+        $event->consume();
+        self::assertSame(
+            '00112233-4455-6677-8899-aabbccddeeff:9',
+            $events[0]->getEventInfo()->binLogCurrent->getGtid()
+        );
     }
 }

@@ -10,11 +10,16 @@ use MySQLReplication\BinLog\BinLogServerInfo;
 /** Complete response payloads: status byte, 19-byte v4 header, body, optional checksum (no transport header). */
 final class EventPacket
 {
-    public static function response(int $type, string $body = '', int $position = 120, bool $checksum = false): string
-    {
+    public static function response(
+        int $type,
+        string $body = '',
+        int $position = 120,
+        bool $checksum = false,
+        int $serverId = 42
+    ): string {
         $trailer = $checksum ? "\xde\xad\xbe\xef" : '';
 
-        return "\x00" . pack('VCVVVv', 1700000000, $type, 42, 19 + strlen($body . $trailer), $position, 1)
+        return "\x00" . pack('VCVVVv', 1700000000, $type, $serverId, 19 + strlen($body . $trailer), $position, 1)
             . $body . $trailer;
     }
 
@@ -29,6 +34,16 @@ final class EventPacket
             $mariaDb ? 'MariaDB' : 'MySQL',
             $mariaDb ? $revision : 8.0
         );
+    }
+
+    public static function mysqlGtid(int $sequence, int $flag = 0): string
+    {
+        return chr($flag) . hex2bin('00112233445566778899aabbccddeeff') . pack('P', $sequence);
+    }
+
+    public static function mariaDbGtid(int $sequence, int $domain, int $flag = 0): string
+    {
+        return pack('PVC', $sequence, $domain, $flag);
     }
 
     public static function query(string $query): string
