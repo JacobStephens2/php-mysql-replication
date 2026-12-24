@@ -20,9 +20,6 @@ class GtidEvent extends EventCommon
             str_split($sid)
         ) . ':' . $gno;
 
-        $this->eventInfo->binLogCurrent
-            ->setGtid($gtid);
-
         return new GTIDLogDTO($this->eventInfo, $commit_flag, $gtid);
     }
 }

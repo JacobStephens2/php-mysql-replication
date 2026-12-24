@@ -6,6 +6,7 @@ namespace MySQLReplication\Tests\Unit\BinLog;
 
 use MySQLReplication\BinLog\BinLogSocketConnect;
 use MySQLReplication\Config\ConfigBuilder;
+use MySQLReplication\MySQLReplicationFactory;
 use MySQLReplication\Repository\RepositoryInterface;
 use MySQLReplication\Socket\SocketInterface;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -160,6 +161,21 @@ class BinLogSocketConnectTest extends TestCase
         self::assertSame("\x00binlog-event", $connection->getResponse());
     }
 
+    public function testConsumerCanReadStartingSetFromFactory(): void
+    {
+        $set = '00112233-4455-6677-8899-aabbccddeeff:7:11-15';
+        $config = (new ConfigBuilder())
+            ->withSlaveUuid('')
+            ->withGtid($set)
+            ->build();
+        $repository = $this->createStub(RepositoryInterface::class);
+        $repository->method('getVersion')
+            ->willReturn('8.0.36');
+        $factory = new MySQLReplicationFactory($config, $repository, socket: $this->socketWithBasicStartupResponses());
+
+        self::assertSame($set, $factory->getBinLogCurrent()->getGtid());
+    }
+
     #[DataProvider('gtidSets')]
     public function testGtidDumpUsesSerializedSetLength(
         string $gtid,
@@ -216,7 +232,7 @@ class BinLogSocketConnectTest extends TestCase
             "\x5a\x00\x00",
             "\x40\x00\x00\x00",
             "\x02\x00\x00\x00\x00\x00\x00\x00" . $firstInterval
-            . "\x0b\x00\x00\x00\x00\x00\x00\x00\x0f\x00\x00\x00\x00\x00\x00\x00",
+            . "\x0b\x00\x00\x00\x00\x00\x00\x00\x10\x00\x00\x00\x00\x00\x00\x00",
         ];
     }
 

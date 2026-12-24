@@ -12,10 +12,26 @@ use MySQLReplication\BinaryDataReader\BinaryDataReader;
  */
 class GtidCollection extends ArrayCollection
 {
+    public function __toString(): string
+    {
+        return implode(',', $this->toArray());
+    }
+
     public static function makeCollectionFromString(string $gtids): self
     {
         $collection = new self();
+        $sources = [];
         foreach (array_filter(explode(',', $gtids)) as $gtid) {
+            $gtid = trim($gtid);
+            $separator = strpos($gtid, ':');
+            if ($separator === false) {
+                throw new GtidException(GtidException::INCORRECT_GTID_MESSAGE, GtidException::INCORRECT_GTID_CODE);
+            }
+            $sid = substr($gtid, 0, $separator);
+            $key = strtolower($sid);
+            $sources[$key] = ($sources[$key] ?? $sid) . substr($gtid, $separator);
+        }
+        foreach ($sources as $gtid) {
             $collection->add(new Gtid($gtid));
         }
 

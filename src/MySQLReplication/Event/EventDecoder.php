@@ -15,12 +15,15 @@ use MySQLReplication\Event\DTO\HeartbeatDTO;
 use MySQLReplication\Event\DTO\QueryDTO;
 use MySQLReplication\Event\DTO\RotateDTO;
 use MySQLReplication\Event\RowEvent\RowEventDecoder;
+use MySQLReplication\Gtid\GtidProgress;
 
 readonly class EventDecoder
 {
     private const MARIADB_DUMMY_QUERY = '# Dum';
 
     private const EOF_HEADER_VALUE = 254;
+
+    private GtidProgress $gtidProgress;
 
     public function __construct(
         private RowEventDecoder $rowEventDecoder,
@@ -29,6 +32,7 @@ readonly class EventDecoder
         private bool $checkSum,
         private BinLogCurrent $binLogCurrent
     ) {
+        $this->gtidProgress = new GtidProgress($binLogCurrent);
     }
 
     public function decode(string $response): ?EventDTO
@@ -58,6 +62,8 @@ readonly class EventDecoder
             default => $this->decodeOrdinaryEvent($eventInfo, $binaryDataReader),
         };
 
+        $this->gtidProgress->observe($eventDTO);
+
         if ($eventDTO === null || !$this->config->checkEvent($eventDTO->getEventInfo()->type)) {
             return null;
         }
@@ -67,7 +73,7 @@ readonly class EventDecoder
 
     private function decodeOrdinaryEvent(EventInfo $eventInfo, BinaryDataReader $binaryDataReader): ?EventDTO
     {
-        if (!$this->config->checkEvent($eventInfo->type)) {
+        if (!$this->config->checkEvent($eventInfo->type) && !$this->gtidProgress->needsEvent($eventInfo->type)) {
             return null;
         }
 
@@ -104,7 +110,7 @@ readonly class EventDecoder
         return new EventInfo(
             $binaryDataReader->readInt32(),
             $binaryDataReader->readUInt8(),
-            $binaryDataReader->readInt32(),
+            $binaryDataReader->readUInt32(),
             $binaryDataReader->readInt32(),
             (string)$binaryDataReader->readInt32(),
             $binaryDataReader->readUInt16(),

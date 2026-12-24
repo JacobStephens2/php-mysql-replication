@@ -10,11 +10,16 @@ use MySQLReplication\BinLog\BinLogServerInfo;
 /** Complete response payloads: status byte, 19-byte v4 header, body, optional checksum (no transport header). */
 final class EventPacket
 {
-    public static function response(int $type, string $body = '', int $position = 120, bool $checksum = false): string
-    {
+    public static function response(
+        int $type,
+        string $body = '',
+        int $position = 120,
+        bool $checksum = false,
+        int $serverId = 42
+    ): string {
         $trailer = $checksum ? "\xde\xad\xbe\xef" : '';
 
-        return "\x00" . pack('VCVVVv', 1700000000, $type, 42, 19 + strlen($body . $trailer), $position, 1)
+        return "\x00" . pack('VCVVVv', 1700000000, $type, $serverId, 19 + strlen($body . $trailer), $position, 1)
             . $body . $trailer;
     }
 

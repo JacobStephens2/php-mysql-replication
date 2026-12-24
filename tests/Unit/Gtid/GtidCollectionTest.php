@@ -39,12 +39,13 @@ class GtidCollectionTest extends TestCase
         $set = GtidCollection::makeCollectionFromString('00112233-4455-6677-8899-aabbccddeeff:' . PHP_INT_MAX);
 
         self::assertSame(48, $set->getEncodedLength());
+        self::assertSame('0000000000000080', bin2hex(substr($set->getEncoded(), -8)));
     }
 
     public function testShouldGetEncoded(): void
     {
         self::assertSame(
-            '02000000000000009b1c8d182a7611e5a26b000c2976f3f301000000000000000100000000000000b8b5020000000000bbbbbbbbccccffffddddaaaaaaaaaaaa010000000000000001000000000000000200000000000000',
+            '02000000000000009b1c8d182a7611e5a26b000c2976f3f301000000000000000100000000000000b9b5020000000000bbbbbbbbccccffffddddaaaaaaaaaaaa010000000000000001000000000000000200000000000000',
             bin2hex($this->gtidCollection->getEncoded())
         );
     }

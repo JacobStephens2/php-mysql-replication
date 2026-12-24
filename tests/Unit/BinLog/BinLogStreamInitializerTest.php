@@ -181,7 +181,7 @@ class BinLogStreamInitializerTest extends TestCase
             'multiple intervals' => [
                 self::MYSQL_SID . ':7:11-15',
                 hex2bin($dumpHeader . '400000000100000000000000' . $sid . '0200000000000000' . $firstInterval
-                    . '0b000000000000000f00000000000000'),
+                    . '0b000000000000001000000000000000'),
             ],
         ];
     }
