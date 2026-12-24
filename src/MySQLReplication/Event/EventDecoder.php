@@ -62,9 +62,15 @@ readonly class EventDecoder
             default => $this->decodeOrdinaryEvent($eventInfo, $binaryDataReader),
         };
 
-        $this->gtidProgress->observe($eventDTO);
+        // A real statement can contain the dummy marker inside a string literal.
+        $hasDummyMarker = $eventDTO instanceof QueryDTO && $this->binLogServerInfo->isMariaDb()
+            && str_contains($eventDTO->query, self::MARIADB_DUMMY_QUERY);
+        if ($hasDummyMarker && str_starts_with(ltrim($eventDTO->query), self::MARIADB_DUMMY_QUERY)) {
+            return null;
+        }
+        $this->gtidProgress->observe($eventInfo->type, $eventDTO);
 
-        if ($eventDTO === null || !$this->config->checkEvent($eventDTO->getEventInfo()->type)) {
+        if ($hasDummyMarker || $eventDTO === null || !$this->config->checkEvent($eventDTO->getEventInfo()->type)) {
             return null;
         }
 
@@ -83,9 +89,11 @@ readonly class EventDecoder
                 $binaryDataReader,
                 $this->binLogServerInfo
             ))->makeXidDTO(),
-            ConstEventType::QUERY_EVENT->value => $this->filterDummyMariaDbEvents(
-                (new QueryEvent($eventInfo, $binaryDataReader, $this->binLogServerInfo))->makeQueryDTO()
-            ),
+            ConstEventType::QUERY_EVENT->value => (new QueryEvent(
+                $eventInfo,
+                $binaryDataReader,
+                $this->binLogServerInfo
+            ))->makeQueryDTO(),
             ConstEventType::ROWS_QUERY_LOG_EVENT->value => (new RowsQueryEvent(
                 $eventInfo,
                 $binaryDataReader,
@@ -117,14 +125,5 @@ readonly class EventDecoder
             $this->checkSum,
             $this->binLogCurrent
         );
-    }
-
-    private function filterDummyMariaDbEvents(QueryDTO $queryDTO): ?QueryDTO
-    {
-        if ($this->binLogServerInfo->isMariaDb() && str_contains($queryDTO->query, self::MARIADB_DUMMY_QUERY)) {
-            return null;
-        }
-
-        return $queryDTO;
     }
 }

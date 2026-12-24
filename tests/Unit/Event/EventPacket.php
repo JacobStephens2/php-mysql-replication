@@ -36,6 +36,16 @@ final class EventPacket
         );
     }
 
+    public static function mysqlGtid(int $sequence, int $flag = 0): string
+    {
+        return chr($flag) . hex2bin('00112233445566778899aabbccddeeff') . pack('P', $sequence);
+    }
+
+    public static function mariaDbGtid(int $sequence, int $domain, int $flag = 0): string
+    {
+        return pack('PVC', $sequence, $domain, $flag);
+    }
+
     public static function query(string $query): string
     {
         // Thread 123, execution time 2, schema length 3, no error or status variables, schema and SQL.

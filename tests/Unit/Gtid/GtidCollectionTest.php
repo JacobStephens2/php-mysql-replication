@@ -22,6 +22,14 @@ class GtidCollectionTest extends TestCase
         $this->gtidCollection->add(new Gtid('BBBBBBBB-CCCC-FFFF-DDDD-AAAAAAAAAAAA:1'));
     }
 
+    public function testCombinesOutOfOrderIntervalsForRepeatedSources(): void
+    {
+        $sid = '00112233-4455-6677-8899-aabbccddeeff';
+        $set = GtidCollection::makeCollectionFromString($sid . ':7-9,' . strtoupper($sid) . ':10:1-3');
+
+        self::assertSame($sid . ':1-3:7-10', (string)$set);
+    }
+
     public function testShouldGetEncodedLength(): void
     {
         self::assertSame(88, $this->gtidCollection->getEncodedLength());

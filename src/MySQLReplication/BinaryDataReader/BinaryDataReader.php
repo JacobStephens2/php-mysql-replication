@@ -136,7 +136,7 @@ class BinaryDataReader
     {
         $data = self::unpack('V*', $binary);
 
-        return bcadd((string)$data[1], bcmul((string)$data[2], bcpow('2', '32')));
+        return bcadd((string)$data[1], bcmul((string)$data[2], '4294967296', 0), 0);
     }
 
     public function readInt24(): int

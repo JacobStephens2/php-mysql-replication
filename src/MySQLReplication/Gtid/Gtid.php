@@ -30,15 +30,7 @@ class Gtid
             $bounds = explode('-', $range);
             $ranges[] = [(int)$bounds[0], (int)($bounds[1] ?? $bounds[0])];
         }
-        sort($ranges);
-        foreach ($ranges as [$start, $end]) {
-            $last = count($this->intervals) - 1;
-            if ($last >= 0 && $start - 1 <= $this->intervals[$last][1]) {
-                $this->intervals[$last][1] = max($end, $this->intervals[$last][1]);
-            } else {
-                $this->intervals[] = [$start, $end];
-            }
-        }
+        $this->mergeIntervals($ranges);
     }
 
     public function __toString(): string
@@ -49,6 +41,16 @@ class Gtid
         }
 
         return $gtid;
+    }
+
+    public function mergeIfSameSource(self $gtid): bool
+    {
+        if (strcasecmp($this->sid, $gtid->sid) !== 0) {
+            return false;
+        }
+
+        $this->mergeIntervals($gtid->intervals);
+        return true;
     }
 
     public function getEncoded(): string
@@ -70,5 +72,25 @@ class Gtid
         return self::SID_LENGTH
             + BinaryDataReader::UNSIGNED_INT64_LENGTH
             + self::INTERVAL_LENGTH * count($this->intervals);
+    }
+
+    private function mergeIntervals(array $ranges): void
+    {
+        $last = count($this->intervals) - 1;
+        if ($last >= 0 && $ranges[0][0] < $this->intervals[$last][0]) {
+            $ranges = array_merge($this->intervals, $ranges);
+            $this->intervals = [];
+        }
+        if (count($ranges) > 1) {
+            sort($ranges);
+        }
+        foreach ($ranges as [$start, $end]) {
+            $last = count($this->intervals) - 1;
+            if ($last >= 0 && $start - 1 <= $this->intervals[$last][1]) {
+                $this->intervals[$last][1] = max($end, $this->intervals[$last][1]);
+            } else {
+                $this->intervals[] = [$start, $end];
+            }
+        }
     }
 }

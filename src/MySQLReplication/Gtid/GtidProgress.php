@@ -18,6 +18,8 @@ final class GtidProgress
 
     private GTIDLogDTO|MariaDbGtidLogDTO|null $pending = null;
     private bool $inTransaction = false;
+    private ?GtidCollection $executed = null;
+    private ?MariaDbPosition $mariaDbPosition = null;
 
     public function __construct(
         private readonly BinLogCurrent $current
@@ -32,14 +34,14 @@ final class GtidProgress
         ], true);
     }
 
-    public function observe(?EventDTO $event): void
+    public function observe(int $type, ?EventDTO $event): void
     {
         if ($event instanceof GTIDLogDTO || $event instanceof MariaDbGtidLogDTO) {
             $this->pending = $event;
             // MariaDB's GTID event replaces BEGIN for transactional groups.
             $this->inTransaction = $event instanceof MariaDbGtidLogDTO
                 && ($event->flag & self::MARIADB_STANDALONE) === 0;
-        } elseif ($event instanceof XidDTO) {
+        } elseif ($event instanceof XidDTO || $type === ConstEventType::XA_PREPARE_LOG_EVENT->value) {
             $this->commit();
         } elseif ($event instanceof QueryDTO && $this->pending !== null) {
             $this->observeQuery(strtoupper(trim($event->query, " \t\r\n;")));
@@ -48,7 +50,8 @@ final class GtidProgress
 
     private function observeQuery(string $query): void
     {
-        if ($query === 'BEGIN' || $query === 'START TRANSACTION') {
+        if ($query === 'BEGIN' || $query === 'START TRANSACTION'
+            || str_starts_with($query, 'XA START ') || str_starts_with($query, 'XA BEGIN ')) {
             $this->inTransaction = true;
         } elseif ($query === 'ROLLBACK') {
             $this->pending = null;
@@ -60,27 +63,15 @@ final class GtidProgress
     private function commit(): void
     {
         if ($this->pending instanceof GTIDLogDTO) {
-            $set = GtidCollection::makeCollectionFromString($this->current->getGtid() . ',' . $this->pending->gtid);
-            $this->current->setGtid((string)$set);
+            $this->executed ??= GtidCollection::makeCollectionFromString($this->current->getGtid());
+            $this->executed->merge(new Gtid($this->pending->gtid));
+            $this->current->setGtid((string)$this->executed);
         } elseif ($this->pending instanceof MariaDbGtidLogDTO) {
-            $this->advanceMariaDb($this->pending);
+            $this->mariaDbPosition ??= new MariaDbPosition($this->current->getMariaDbGtid());
+            $info = $this->pending->getEventInfo();
+            $this->mariaDbPosition->advance($this->pending->domainId, $info->serverId, $this->pending->mariaDbGtid);
+            $this->current->setMariaDbGtid((string)$this->mariaDbPosition);
         }
         $this->pending = null;
-    }
-
-    private function advanceMariaDb(MariaDbGtidLogDTO $event): void
-    {
-        $domains = [];
-        foreach (array_filter(explode(',', $this->current->getMariaDbGtid())) as $position) {
-            $position = trim($position);
-            [$domain, , $sequence] = explode('-', $position);
-            if ((int)$domain === $event->domainId && bccomp($sequence, $event->mariaDbGtid) >= 0) {
-                return;
-            }
-            $domains[(int)$domain] = $position;
-        }
-        $info = $event->getEventInfo();
-        $domains[$event->domainId] = $event->domainId . '-' . $info->serverId . '-' . $event->mariaDbGtid;
-        $this->current->setMariaDbGtid(implode(',', $domains));
     }
 }

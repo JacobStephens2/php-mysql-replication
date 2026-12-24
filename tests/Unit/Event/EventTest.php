@@ -108,6 +108,9 @@ class EventTest extends TestCase
         self::assertSame('', $current->getGtid());
 
         $event->consume();
-        self::assertSame('00112233-4455-6677-8899-aabbccddeeff:9', $events[0]->getEventInfo()->binLogCurrent->getGtid());
+        self::assertSame(
+            '00112233-4455-6677-8899-aabbccddeeff:9',
+            $events[0]->getEventInfo()->binLogCurrent->getGtid()
+        );
     }
 }

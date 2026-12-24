@@ -67,12 +67,7 @@ class MySQLReplicationFactory
         $this->event = new Event(
             $this->binLogSocketConnect,
             new EventDecoder(
-                new RowEventDecoder(
-                    $repository,
-                    $cache,
-                    $config,
-                    $logger
-                ),
+                new RowEventDecoder($repository, $cache, $config, $logger),
                 $config,
                 $this->binLogSocketConnect->getBinLogServerInfo(),
                 $this->binLogSocketConnect->getCheckSum(),

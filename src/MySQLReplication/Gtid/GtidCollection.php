@@ -20,22 +20,22 @@ class GtidCollection extends ArrayCollection
     public static function makeCollectionFromString(string $gtids): self
     {
         $collection = new self();
-        $sources = [];
         foreach (array_filter(explode(',', $gtids)) as $gtid) {
-            $gtid = trim($gtid);
-            $separator = strpos($gtid, ':');
-            if ($separator === false) {
-                throw new GtidException(GtidException::INCORRECT_GTID_MESSAGE, GtidException::INCORRECT_GTID_CODE);
-            }
-            $sid = substr($gtid, 0, $separator);
-            $key = strtolower($sid);
-            $sources[$key] = ($sources[$key] ?? $sid) . substr($gtid, $separator);
-        }
-        foreach ($sources as $gtid) {
-            $collection->add(new Gtid($gtid));
+            $collection->merge(new Gtid(trim($gtid)));
         }
 
         return $collection;
+    }
+
+    public function merge(Gtid $gtid): void
+    {
+        foreach ($this as $source) {
+            if ($source->mergeIfSameSource($gtid)) {
+                return;
+            }
+        }
+
+        $this->add($gtid);
     }
 
     public function getEncodedLength(): int
