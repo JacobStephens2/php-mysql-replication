@@ -13,7 +13,7 @@ class GtidEvent extends EventCommon
     {
         $commit_flag = $this->binaryDataReader->readUInt8() === 1;
         $sid = BinaryDataReader::unpack('H*', $this->binaryDataReader->read(16))[1];
-        $gno = $this->binaryDataReader->readUInt64();
+        $gno = explode('.', $this->binaryDataReader->readUInt64(), 2)[0];
 
         $gtid = vsprintf(
             '%s%s%s%s%s%s%s%s-%s%s%s%s-%s%s%s%s-%s%s%s%s-%s%s%s%s%s%s%s%s%s%s%s%s',

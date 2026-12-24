@@ -517,7 +517,8 @@ class EventDecoderTest extends TestCase
         self::assertSame('0-42-11,5-4000000000-2', $this->current->getMariaDbGtid());
     }
 
-    public function testMariaDbDummyCommentInsideDdlStillFinishesStandaloneGroup(): void
+    #[DataProvider('statementsWithDummyMarker')]
+    public function testMariaDbDummyCommentInsideDdlStillFinishesStandaloneGroup(string $query): void
     {
         $decoder = $this->decoder(serverInfo: EventPacket::serverInfo(true));
         $decoder->decode(EventPacket::response(
@@ -529,11 +530,14 @@ class EventDecoderTest extends TestCase
         );
         self::assertSame('', $this->current->getMariaDbGtid());
 
-        $decoder->decode(EventPacket::response(
-            ConstEventType::QUERY_EVENT->value,
-            EventPacket::query("CREATE TABLE t (id INT) COMMENT='# Dummy event'")
-        ));
+        $decoder->decode(EventPacket::response(ConstEventType::QUERY_EVENT->value, EventPacket::query($query)));
         self::assertSame('12-42-11', $this->current->getMariaDbGtid());
+    }
+
+    public static function statementsWithDummyMarker(): iterable
+    {
+        yield 'quoted marker' => ["CREATE TABLE t (id INT) COMMENT='# Dummy event'"];
+        yield 'leading comment' => ["# Dump schema\nCREATE TABLE t (id INT)"];
     }
 
     public function testReplayingAnOlderMariaDbGroupPreservesTheLatestPosition(): void

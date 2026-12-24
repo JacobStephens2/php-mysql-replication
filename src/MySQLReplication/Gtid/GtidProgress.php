@@ -44,12 +44,21 @@ final class GtidProgress
         } elseif ($event instanceof XidDTO || $type === ConstEventType::XA_PREPARE_LOG_EVENT->value) {
             $this->commit();
         } elseif ($event instanceof QueryDTO && $this->pending !== null) {
-            $this->observeQuery(strtoupper(trim($event->query, " \t\r\n;")));
+            $this->observeQuery($event->query);
         }
     }
 
     private function observeQuery(string $query): void
     {
+        // Ignore comment-only dummy events, but keep statements following a comment.
+        $query = trim($query, " \t\r\n;");
+        while (str_starts_with($query, '#')) {
+            $query = ltrim(strstr($query, "\n") ?: '');
+        }
+        if ($query === '') {
+            return;
+        }
+        $query = strtoupper($query);
         if ($query === 'BEGIN' || $query === 'START TRANSACTION'
             || str_starts_with($query, 'XA START ') || str_starts_with($query, 'XA BEGIN ')) {
             $this->inTransaction = true;

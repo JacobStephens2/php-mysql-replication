@@ -62,15 +62,13 @@ readonly class EventDecoder
             default => $this->decodeOrdinaryEvent($eventInfo, $binaryDataReader),
         };
 
-        // A real statement can contain the dummy marker inside a string literal.
-        $hasDummyMarker = $eventDTO instanceof QueryDTO && $this->binLogServerInfo->isMariaDb()
-            && str_contains($eventDTO->query, self::MARIADB_DUMMY_QUERY);
-        if ($hasDummyMarker && str_starts_with(ltrim($eventDTO->query), self::MARIADB_DUMMY_QUERY)) {
-            return null;
-        }
         $this->gtidProgress->observe($eventInfo->type, $eventDTO);
 
-        if ($hasDummyMarker || $eventDTO === null || !$this->config->checkEvent($eventDTO->getEventInfo()->type)) {
+        if ($eventDTO === null || !$this->config->checkEvent($eventDTO->getEventInfo()->type)) {
+            return null;
+        }
+        if ($eventDTO instanceof QueryDTO && $this->binLogServerInfo->isMariaDb()
+            && str_contains($eventDTO->query, self::MARIADB_DUMMY_QUERY)) {
             return null;
         }
 
