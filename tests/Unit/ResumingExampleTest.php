@@ -7,6 +7,7 @@ namespace MySQLReplication\Tests\Unit;
 use example\BinLogBootstrap;
 use example\MyEventSubscribers;
 use MySQLReplication\BinLog\BinLogCurrent;
+use MySQLReplication\Config\Config;
 use MySQLReplication\Config\ConfigBuilder;
 use MySQLReplication\Definitions\ConstEventType;
 use MySQLReplication\Event\DTO\TableMapDTO;
@@ -56,7 +57,7 @@ final class ResumingExampleTest extends TestCase
             $map
         ));
 
-        $restart = BinLogBootstrap::startFromPosition(new ConfigBuilder(), $this->path)->build();
+        $restart = $this->restartConfig();
         self::assertSame('100', $restart->binLogPosition);
         self::assertSame('mysql-bin.000001', $restart->binLogFileName);
         self::assertJsonStringEqualsJsonFile($this->path, '{"file":"mysql-bin.000001","position":"100"}');
@@ -70,15 +71,28 @@ final class ResumingExampleTest extends TestCase
                 'id' => 1,
             ]]
         ));
-        $afterRow = BinLogBootstrap::startFromPosition(new ConfigBuilder(), $this->path)->build();
-        self::assertSame('100', $afterRow->binLogPosition);
+        self::assertSame('100', $this->restartConfig()->binLogPosition);
 
         $subscriber->onXID(new XidDTO(
             new EventInfo(0, ConstEventType::XID_EVENT->value, 1, 27, '207', 0, false, $current),
             '2'
         ));
-        $afterCommit = BinLogBootstrap::startFromPosition(new ConfigBuilder(), $this->path)->build();
-        self::assertSame('207', $afterCommit->binLogPosition);
+        self::assertSame('207', $this->restartConfig()->binLogPosition);
+    }
+
+    public function testStartingPositionIsAvailableBeforeTheFirstCommit(): void
+    {
+        BinLogBootstrap::save($this->path, 'sales+west-bin.000001', '257');
+
+        $restart = $this->restartConfig();
+        self::assertSame('sales+west-bin.000001', $restart->binLogFileName);
+        self::assertSame('257', $restart->binLogPosition);
+    }
+
+    public function testUnusableStartingPointStopsBeforeConsumingRows(): void
+    {
+        $this->expectException(\RuntimeException::class);
+        BinLogBootstrap::save($this->path, '', '0');
     }
 
     #[DataProvider('unusablePositions')]
@@ -88,7 +102,7 @@ final class ResumingExampleTest extends TestCase
             file_put_contents($this->path, $contents);
         }
 
-        $config = BinLogBootstrap::startFromPosition(new ConfigBuilder(), $this->path)->build();
+        $config = $this->restartConfig();
 
         self::assertSame('', $config->binLogFileName);
         self::assertSame('', $config->binLogPosition);
@@ -106,6 +120,12 @@ final class ResumingExampleTest extends TestCase
         yield 'wrong type' => ['{"file":"mysql-bin.000001","position":true}', 'invalid'];
         yield 'fraction' => ['{"file":"mysql-bin.000001","position":"4.5"}', 'invalid'];
         yield 'before header' => ['{"file":"mysql-bin.000001","position":"3"}', 'invalid'];
+        yield 'inside first event header' => ['{"file":"mysql-bin.000001","position":"5"}', 'invalid'];
         yield 'overflow' => ['{"file":"mysql-bin.000001","position":"4294967296"}', 'invalid'];
+    }
+
+    private function restartConfig(): Config
+    {
+        return BinLogBootstrap::startFromPosition(new ConfigBuilder(), $this->path)->build();
     }
 }

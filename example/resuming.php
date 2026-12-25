@@ -33,18 +33,46 @@ class MyEventSubscribers extends EventSubscribers
     }
 }
 
+final readonly class BinLogCheckpoint
+{
+    private function __construct(
+        public string $file,
+        public string $position
+    ) {
+    }
+
+    public static function from(mixed $file, mixed $position): ?self
+    {
+        if (!is_string($file) || strlen($file) > 255
+            || preg_match('/\A[A-Za-z0-9_-][A-Za-z0-9_+.-]*\.[0-9]+\z/', $file) !== 1) {
+            return null;
+        }
+        // The first event starts at 4, followed by a 19-byte header. The dump offset is a uint32.
+        if (!is_string($position) || preg_match('/\A[1-9][0-9]{0,9}\z/', $position) !== 1
+            || ($position !== '4' && $position < 23) || $position > 4294967295) {
+            return null;
+        }
+
+        return new self($file, $position);
+    }
+
+    public static function load(string $path): ?self
+    {
+        $json = file_get_contents($path, length: 1025);
+        $data = $json === false || strlen($json) > 1024 ? null : json_decode($json, true);
+        return is_array($data) ? self::from($data['file'] ?? null, $data['position'] ?? null) : null;
+    }
+}
+
 class BinLogBootstrap
 {
     public static function save(string $path, string $file, string $position): void
     {
-        if (!self::validPosition($file, $position)) {
-            echo 'Skipping invalid binlog position.' . PHP_EOL;
-            return;
+        $checkpoint = BinLogCheckpoint::from($file, $position);
+        if ($checkpoint === null) {
+            throw new RuntimeException('Cannot checkpoint an invalid binlog position.');
         }
-        $json = json_encode([
-            'file' => $file,
-            'position' => $position,
-        ], JSON_THROW_ON_ERROR);
+        $json = json_encode($checkpoint, JSON_THROW_ON_ERROR);
         $directory = dirname($path);
         if (!is_dir($directory) && !mkdir($directory, 0700, true) && !is_dir($directory)) {
             throw new RuntimeException('Cannot create the checkpoint directory.');
@@ -72,29 +100,16 @@ class BinLogBootstrap
             return $builder;
         }
 
-        $json = file_get_contents($path, length: 1025);
-        $checkpoint = $json === false || strlen($json) > 1024 ? null : json_decode($json, true);
-        $checkpoint = is_array($checkpoint) ? $checkpoint : [];
-        $file = $checkpoint['file'] ?? null;
-        $position = $checkpoint['position'] ?? null;
-        if (!is_string($file) || !is_string($position) || !self::validPosition($file, $position)) {
+        $checkpoint = BinLogCheckpoint::load($path);
+        if ($checkpoint === null) {
             echo 'Checkpoint invalid, starting fresh at the current binlog position.' . PHP_EOL;
             return $builder;
         }
 
-        echo 'Resuming from ' . $file . ':' . $position . PHP_EOL;
+        echo 'Resuming from ' . $checkpoint->file . ':' . $checkpoint->position . PHP_EOL;
         return $builder
-            ->withBinLogFileName($file)
-            ->withBinLogPosition($position);
-    }
-
-    private static function validPosition(string $file, string $position): bool
-    {
-        // A binlog starts with a four-byte magic header. COM_BINLOG_DUMP uses a uint32 offset.
-        return strlen($file) <= 255
-            && preg_match('/\A[A-Za-z0-9_-][A-Za-z0-9_.-]*\.[0-9]+\z/', $file) === 1
-            && preg_match('/\A[1-9][0-9]{0,9}\z/', $position) === 1
-            && $position >= 4 && $position <= 4294967295;
+            ->withBinLogFileName($checkpoint->file)
+            ->withBinLogPosition($checkpoint->position);
     }
 }
 
