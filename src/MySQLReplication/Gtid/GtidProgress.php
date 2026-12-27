@@ -26,6 +26,20 @@ final class GtidProgress
     ) {
     }
 
+    /**
+     * @internal
+     * @param callable(): ?EventDTO $readBody
+     */
+    public function readAndObserve(int $type, bool $allowed, callable $readBody): ?EventDTO
+    {
+        $startsGroup = $type === ConstEventType::GTID_LOG_EVENT->value
+            || $type === ConstEventType::MARIA_GTID_EVENT->value;
+        $event = $allowed || $startsGroup || $this->needsEvent($type) ? $readBody() : null;
+        $this->observe($type, $event);
+
+        return $event;
+    }
+
     public function needsEvent(int $type): bool
     {
         return $this->pending !== null && in_array($type, [
