@@ -17,6 +17,7 @@ Writing a payload with its MySQL packet length and sequence ID, and reading a co
 
 **Replication progress (`BinLogCurrent`)**:
 Replication progress (`BinLogCurrent`) is shared live state rather than a snapshot. An event's position records its own header position, while its shared progress reference reflects updates from later events as well.
+GTID progress is the completed MySQL GTID set or MariaDB domain positions in shared replication progress. A pending group contributes only on completion, even when subscribers filter its events. Rollback discards the pending group.
 
 **Replication stream initialization**:
 Setting up the authenticated replication session, registering the replica, requesting a binlog dump from the selected starting point, and updating shared replication progress as the corresponding exchanges succeed.

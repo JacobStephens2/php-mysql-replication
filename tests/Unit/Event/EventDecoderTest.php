@@ -371,6 +371,54 @@ class EventDecoderTest extends TestCase
         self::assertSame($seed, $this->current->getGtid());
     }
 
+    #[DataProvider('filteredGroups')]
+    public function testFilteredGroupAdvancesPositionsAndStopsReadingIgnoredBodies(array $events): void
+    {
+        $this->current->setGtid('00112233-4455-6677-8899-aabbccddeeff:1-8');
+        $decoder = $this->decoder((new ConfigBuilder())->withEventsIgnore([
+            ConstEventType::GTID_LOG_EVENT->value,
+            ConstEventType::QUERY_EVENT->value,
+            ConstEventType::XID_EVENT->value,
+            ConstEventType::XA_PREPARE_LOG_EVENT->value,
+            ConstEventType::WRITE_ROWS_EVENT_V2->value,
+        ])->build());
+
+        foreach ($events as $position => [$type, $body, $expectedGtid]) {
+            self::assertNull($decoder->decode(EventPacket::response($type->value, $body, $position)));
+            self::assertSame((string)$position, $this->current->getBinLogPosition());
+            self::assertSame($expectedGtid, $this->current->getGtid());
+        }
+    }
+
+    public static function filteredGroups(): iterable
+    {
+        $seed = '00112233-4455-6677-8899-aabbccddeeff:1-8';
+        $completed = '00112233-4455-6677-8899-aabbccddeeff:1-9';
+        $start = [ConstEventType::GTID_LOG_EVENT, EventPacket::mysqlGtid(9), $seed];
+
+        yield 'XA prepare' => [[
+            200 => $start,
+            260 => [ConstEventType::QUERY_EVENT, EventPacket::query("XA START X'61',X'',1"), $seed],
+            320 => [ConstEventType::QUERY_EVENT, EventPacket::query("XA END X'61',X'',1"), $seed],
+            360 => [ConstEventType::XA_PREPARE_LOG_EVENT, '', $completed],
+        ]];
+
+        foreach ([
+            'COMMIT' => $completed,
+            'ROLLBACK' => $seed,
+        ] as $ending => $expectedGtid) {
+            yield $ending => [[
+                200 => $start,
+                240 => [ConstEventType::QUERY_EVENT, EventPacket::query('BEGIN'), $seed],
+                260 => [ConstEventType::WRITE_ROWS_EVENT_V2, '', $seed],
+                300 => [ConstEventType::QUERY_EVENT, EventPacket::query($ending), $expectedGtid],
+                // Empty bodies would fail to parse if the group were still pending.
+                320 => [ConstEventType::QUERY_EVENT, '', $expectedGtid],
+                340 => [ConstEventType::XID_EVENT, '', $expectedGtid],
+            ]];
+        }
+    }
+
     public function testStandaloneQueryExtendsTheFollowingInterval(): void
     {
         $sid = '00112233-4455-6677-8899-aabbccddeeff';

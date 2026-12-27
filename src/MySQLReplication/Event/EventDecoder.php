@@ -48,21 +48,13 @@ readonly class EventDecoder
         $eventDTO = match ($eventInfo->type) {
             ConstEventType::TABLE_MAP_EVENT->value => $this->rowEventDecoder->decode($eventInfo, $binaryDataReader),
             ConstEventType::ROTATE_EVENT->value => $this->decodeRotate($eventInfo, $binaryDataReader),
-            ConstEventType::GTID_LOG_EVENT->value => (new GtidEvent(
-                $eventInfo,
-                $binaryDataReader,
-                $this->binLogServerInfo
-            ))->makeGTIDLogDTO(),
             ConstEventType::HEARTBEAT_LOG_EVENT->value => new HeartbeatDTO($eventInfo),
-            ConstEventType::MARIA_GTID_EVENT->value => (new MariaDbGtidEvent(
-                $eventInfo,
-                $binaryDataReader,
-                $this->binLogServerInfo
-            ))->makeMariaDbGTIDLogDTO(),
-            default => $this->decodeOrdinaryEvent($eventInfo, $binaryDataReader),
+            default => $this->gtidProgress->readAndObserve(
+                $eventInfo->type,
+                $this->config->checkEvent($eventInfo->type),
+                fn (): ?EventDTO => $this->decodeEventBody($eventInfo, $binaryDataReader)
+            ),
         };
-
-        $this->gtidProgress->observe($eventInfo->type, $eventDTO);
 
         if ($eventDTO === null || !$this->config->checkEvent($eventDTO->getEventInfo()->type)) {
             return null;
@@ -75,13 +67,19 @@ readonly class EventDecoder
         return $eventDTO;
     }
 
-    private function decodeOrdinaryEvent(EventInfo $eventInfo, BinaryDataReader $binaryDataReader): ?EventDTO
+    private function decodeEventBody(EventInfo $eventInfo, BinaryDataReader $binaryDataReader): ?EventDTO
     {
-        if (!$this->config->checkEvent($eventInfo->type) && !$this->gtidProgress->needsEvent($eventInfo->type)) {
-            return null;
-        }
-
         return match ($eventInfo->type) {
+            ConstEventType::GTID_LOG_EVENT->value => (new GtidEvent(
+                $eventInfo,
+                $binaryDataReader,
+                $this->binLogServerInfo
+            ))->makeGTIDLogDTO(),
+            ConstEventType::MARIA_GTID_EVENT->value => (new MariaDbGtidEvent(
+                $eventInfo,
+                $binaryDataReader,
+                $this->binLogServerInfo
+            ))->makeMariaDbGTIDLogDTO(),
             ConstEventType::XID_EVENT->value => (new XidEvent(
                 $eventInfo,
                 $binaryDataReader,
