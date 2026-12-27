@@ -372,9 +372,9 @@ class EventDecoderTest extends TestCase
     }
 
     #[DataProvider('filteredGroups')]
-    public function testFilteredGroupAdvancesPositionsAndStopsReadingIgnoredBodies(array $events): void
+    public function testFilteredGroupAdvancesPositionsAndStopsReadingIgnoredBodies(string $seed, array $events): void
     {
-        $this->current->setGtid('00112233-4455-6677-8899-aabbccddeeff:1-8');
+        $this->current->setGtid($seed);
         $decoder = $this->decoder((new ConfigBuilder())->withEventsIgnore([
             ConstEventType::GTID_LOG_EVENT->value,
             ConstEventType::QUERY_EVENT->value,
@@ -396,7 +396,7 @@ class EventDecoderTest extends TestCase
         $completed = '00112233-4455-6677-8899-aabbccddeeff:1-9';
         $start = [ConstEventType::GTID_LOG_EVENT, EventPacket::mysqlGtid(9), $seed];
 
-        yield 'XA prepare' => [[
+        yield 'XA prepare' => [$seed, [
             200 => $start,
             260 => [ConstEventType::QUERY_EVENT, EventPacket::query("XA START X'61',X'',1"), $seed],
             320 => [ConstEventType::QUERY_EVENT, EventPacket::query("XA END X'61',X'',1"), $seed],
@@ -407,7 +407,7 @@ class EventDecoderTest extends TestCase
             'COMMIT' => $completed,
             'ROLLBACK' => $seed,
         ] as $ending => $expectedGtid) {
-            yield $ending => [[
+            yield $ending => [$seed, [
                 200 => $start,
                 240 => [ConstEventType::QUERY_EVENT, EventPacket::query('BEGIN'), $seed],
                 260 => [ConstEventType::WRITE_ROWS_EVENT_V2, '', $seed],
