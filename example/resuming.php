@@ -58,9 +58,112 @@ final readonly class BinLogCheckpoint
 
     public static function load(string $path): ?self
     {
-        $json = file_get_contents($path, length: 1025);
-        $data = $json === false || strlen($json) > 1024 ? null : json_decode($json, true);
-        return is_array($data) ? self::from($data['file'] ?? null, $data['position'] ?? null) : null;
+        $json = self::readPrivateFile($path);
+        $data = $json === null ? null : json_decode($json, true);
+        if (!is_array($data) || array_diff(array_keys($data), ['file', 'position']) !== []) {
+            return null;
+        }
+        return self::from($data['file'] ?? null, $data['position'] ?? null);
+    }
+
+    public function save(string $path): void
+    {
+        $json = json_encode($this, JSON_THROW_ON_ERROR);
+        $directory = dirname($path);
+        self::ensurePrivateDirectory($directory);
+        // tempnam creates a 0600 file, but falls back to the shared system
+        // directory when it cannot use the given one. Rename only a file
+        // created in the private checkpoint directory, after the full write.
+        $temporary = tempnam($directory, 'position-');
+        if ($temporary === false || realpath(dirname($temporary)) !== realpath($directory)) {
+            if ($temporary !== false && is_file($temporary)) {
+                unlink($temporary);
+            }
+            throw new RuntimeException('Cannot create a checkpoint file in the checkpoint directory.');
+        }
+        try {
+            if (file_put_contents($temporary, $json) !== strlen($json)
+                || !chmod($temporary, 0600) || !rename($temporary, $path)) {
+                throw new RuntimeException('Cannot save the binlog position.');
+            }
+        } finally {
+            if (is_file($temporary)) {
+                unlink($temporary);
+            }
+        }
+    }
+
+    private static function readPrivateFile(string $path): ?string
+    {
+        if (!self::isPrivatePath(dirname($path), 0040000)) {
+            return null;
+        }
+        clearstatcache(true, $path);
+        // lstat inspects the checkpoint name itself, so a symlink, a FIFO or
+        // any file another user can reach never reaches fopen.
+        $before = lstat($path);
+        if ($before === false || !self::isPrivateStat($before, 0100000) || $before['size'] > 1024) {
+            return null;
+        }
+        $handle = fopen($path, 'rb');
+        if ($handle === false) {
+            return null;
+        }
+        try {
+            // The open handle must be the file lstat checked, so swapping the
+            // name between the check and the open cannot substitute another.
+            $open = fstat($handle);
+            if ($open === false || $open['dev'] !== $before['dev'] || $open['ino'] !== $before['ino']
+                || !self::isPrivateStat($open, 0100000)) {
+                return null;
+            }
+            $json = stream_get_contents($handle, 1025);
+            return $json === false || strlen($json) > 1024 ? null : $json;
+        } finally {
+            fclose($handle);
+        }
+    }
+
+    private static function ensurePrivateDirectory(string $directory): void
+    {
+        clearstatcache(true, $directory);
+        if (is_link($directory)) {
+            throw new RuntimeException('Checkpoint directory must be a private directory, not a link.');
+        }
+        $created = false;
+        if (!is_dir($directory)) {
+            $created = mkdir($directory, 0700, true) && is_dir($directory);
+            if (!$created && !is_dir($directory)) {
+                throw new RuntimeException('Cannot create the checkpoint directory.');
+            }
+        }
+        if ($created) {
+            // mkdir honours the umask, so state the private mode explicitly.
+            chmod($directory, 0700);
+        }
+        if (!self::isPrivatePath($directory, 0040000)) {
+            throw new RuntimeException(
+                'Checkpoint directory must be private: owned by the current user with no group or other access (0700).'
+            );
+        }
+    }
+
+    private static function isPrivatePath(string $path, int $type): bool
+    {
+        clearstatcache(true, $path);
+        $stat = lstat($path);
+        return $stat !== false && self::isPrivateStat($stat, $type);
+    }
+
+    private static function isPrivateStat(array $stat, int $type): bool
+    {
+        // The type bits reject symlinks and non-regular files. Mode and owner
+        // bits only exist on POSIX, where posix_geteuid is available.
+        if (($stat['mode'] & 0170000) !== $type) {
+            return false;
+        }
+        return !function_exists('posix_geteuid')
+            || ($stat['uid'] === posix_geteuid() && ($stat['mode'] & 0077) === 0);
     }
 }
 
@@ -72,30 +175,14 @@ class BinLogBootstrap
         if ($checkpoint === null) {
             throw new RuntimeException('Cannot checkpoint an invalid binlog position.');
         }
-        $json = json_encode($checkpoint, JSON_THROW_ON_ERROR);
-        $directory = dirname($path);
-        if (!is_dir($directory) && !mkdir($directory, 0700, true) && !is_dir($directory)) {
-            throw new RuntimeException('Cannot create the checkpoint directory.');
-        }
-        // tempnam creates a 0600 file. Rename only after the complete write.
-        $temporary = tempnam($directory, 'position-');
-        if ($temporary === false) {
-            throw new RuntimeException('Cannot create a checkpoint file.');
-        }
-        try {
-            if (file_put_contents($temporary, $json) !== strlen($json) || !rename($temporary, $path)) {
-                throw new RuntimeException('Cannot save the binlog position.');
-            }
-        } finally {
-            if (is_file($temporary)) {
-                unlink($temporary);
-            }
-        }
+        $checkpoint->save($path);
     }
 
     public static function startFromPosition(ConfigBuilder $builder, string $path): ConfigBuilder
     {
-        if (!is_file($path)) {
+        clearstatcache(true, $path);
+        // is_link covers a broken link, which file_exists reports as absent.
+        if (!file_exists($path) && !is_link($path)) {
             echo 'Checkpoint missing, starting fresh at the current binlog position.' . PHP_EOL;
             return $builder;
         }
