@@ -35,6 +35,12 @@ class MyEventSubscribers extends EventSubscribers
 
 final readonly class BinLogCheckpoint
 {
+    private const DIRECTORY_TYPE = 0040000;
+
+    private const REGULAR_FILE_TYPE = 0100000;
+
+    private const TYPE_MASK = 0170000;
+
     private function __construct(
         public string $file,
         public string $position
@@ -71,6 +77,9 @@ final readonly class BinLogCheckpoint
         $json = json_encode($this, JSON_THROW_ON_ERROR);
         $directory = dirname($path);
         self::ensurePrivateDirectory($directory);
+        if (!is_writable($directory)) {
+            throw new RuntimeException('Checkpoint directory is not writable.');
+        }
         // tempnam creates a 0600 file, but falls back to the shared system
         // directory when it cannot use the given one. Rename only a file
         // created in the private checkpoint directory, after the full write.
@@ -95,14 +104,16 @@ final readonly class BinLogCheckpoint
 
     private static function readPrivateFile(string $path): ?string
     {
-        if (!self::isPrivatePath(dirname($path), 0040000)) {
+        if (!self::isPrivatePath(dirname($path), self::DIRECTORY_TYPE)
+            || !self::hasSafeAncestors(dirname($path))) {
             return null;
         }
         clearstatcache(true, $path);
         // lstat inspects the checkpoint name itself, so a symlink, a FIFO or
         // any file another user can reach never reaches fopen.
-        $before = lstat($path);
-        if ($before === false || !self::isPrivateStat($before, 0100000) || $before['size'] > 1024) {
+        $pathStat = lstat($path);
+        if ($pathStat === false || !self::isPrivateStat($pathStat, self::REGULAR_FILE_TYPE)
+            || $pathStat['size'] > 1024) {
             return null;
         }
         $handle = fopen($path, 'rb');
@@ -112,9 +123,10 @@ final readonly class BinLogCheckpoint
         try {
             // The open handle must be the file lstat checked, so swapping the
             // name between the check and the open cannot substitute another.
-            $open = fstat($handle);
-            if ($open === false || $open['dev'] !== $before['dev'] || $open['ino'] !== $before['ino']
-                || !self::isPrivateStat($open, 0100000)) {
+            $handleStat = fstat($handle);
+            if ($handleStat === false || $handleStat['dev'] !== $pathStat['dev']
+                || $handleStat['ino'] !== $pathStat['ino']
+                || !self::isPrivateStat($handleStat, self::REGULAR_FILE_TYPE)) {
                 return null;
             }
             $json = stream_get_contents($handle, 1025);
@@ -141,29 +153,89 @@ final readonly class BinLogCheckpoint
             // mkdir honours the umask, so state the private mode explicitly.
             chmod($directory, 0700);
         }
-        if (!self::isPrivatePath($directory, 0040000)) {
+        if (!self::isPrivatePath($directory, self::DIRECTORY_TYPE)) {
             throw new RuntimeException(
                 'Checkpoint directory must be private: owned by the current user with no group or other access (0700).'
             );
         }
+        if (!self::hasSafeAncestors($directory)) {
+            throw new RuntimeException(
+                'Checkpoint directory must not sit under a shared or other-owned directory.'
+            );
+        }
     }
 
-    private static function isPrivatePath(string $path, int $type): bool
+    private static function hasSafeAncestors(string $directory): bool
+    {
+        if (PHP_OS_FAMILY === 'Windows') {
+            return true;
+        }
+        if (!str_starts_with($directory, '/')) {
+            $cwd = getcwd();
+            if ($cwd === false) {
+                return false;
+            }
+            $directory = $cwd . '/' . $directory;
+        }
+        // Every ancestor above the private checkpoint directory must be a
+        // directory the current user or root controls. A world-writable
+        // ancestor is safe only with the sticky bit, as in /tmp, where only
+        // an entry's owner can rename or remove it. A symlinked ancestor
+        // must likewise be one the current user or root created.
+        $ancestor = dirname($directory);
+        while (true) {
+            if (!self::isSafeAncestor($ancestor)) {
+                return false;
+            }
+            if ($ancestor === dirname($ancestor)) {
+                return true;
+            }
+            $ancestor = dirname($ancestor);
+        }
+    }
+
+    private static function isSafeAncestor(string $path): bool
+    {
+        clearstatcache(true, $path);
+        $linkStat = lstat($path);
+        $stat = stat($path);
+        if ($linkStat === false || $stat === false
+            || ($stat['mode'] & self::TYPE_MASK) !== self::DIRECTORY_TYPE) {
+            return false;
+        }
+        $worldWritable = ($stat['mode'] & 0002) !== 0;
+        $sticky = ($stat['mode'] & 01000) !== 0;
+        if ($worldWritable && !$sticky) {
+            return false;
+        }
+        if (!function_exists('posix_geteuid')) {
+            return true;
+        }
+        $owners = [0, posix_geteuid()];
+        return in_array($stat['uid'], $owners, true) && in_array($linkStat['uid'], $owners, true);
+    }
+
+    private static function isPrivatePath(string $path, int $fileType): bool
     {
         clearstatcache(true, $path);
         $stat = lstat($path);
-        return $stat !== false && self::isPrivateStat($stat, $type);
+        return $stat !== false && self::isPrivateStat($stat, $fileType);
     }
 
-    private static function isPrivateStat(array $stat, int $type): bool
+    private static function isPrivateStat(array $stat, int $fileType): bool
     {
-        // The type bits reject symlinks and non-regular files. Mode and owner
-        // bits only exist on POSIX, where posix_geteuid is available.
-        if (($stat['mode'] & 0170000) !== $type) {
+        // The type bits reject symlinks and non-regular files.
+        if (($stat['mode'] & self::TYPE_MASK) !== $fileType) {
             return false;
         }
-        return !function_exists('posix_geteuid')
-            || ($stat['uid'] === posix_geteuid() && ($stat['mode'] & 0077) === 0);
+        // Windows does not report POSIX modes or owners through stat.
+        if (PHP_OS_FAMILY === 'Windows') {
+            return true;
+        }
+        if (($stat['mode'] & 0077) !== 0) {
+            return false;
+        }
+        return !function_exists('posix_geteuid') || $stat['uid'] === posix_geteuid();
     }
 }
 
